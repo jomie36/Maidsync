@@ -13,14 +13,14 @@ Die fertige Installationsdatei und die portable `.exe` findest du unter den Rele
 
 ## Schnellstart
 
-1. **Maidsync starten** — der Browser öffnet automatisch `http://127.0.0.1:8384`.
+1. **Maidsync starten** — der Browser öffnet automatisch `http://127.0.0.1:8394` (falls belegt, weicht Maidsync automatisch auf einen freien Port aus).
 2. **Geräte-ID austauschen** — ID oben rechts kopieren und beim Freund unter **Freunde → + Freund hinzufügen** eintragen (und umgekehrt).
 3. **Ordner freigeben & laden** — Ordner wählen, Freunde anhaken (optional **Upload durch Freunde erlauben** aktivieren). Freunde klicken bei dir auf **Dateien durchsuchen**, wählen Dateien/Ordner und den gewünschten Zielordner aus — der Transfer startet sofort.
 
 ## Startoptionen (CLI)
 
 ```text
-maidsync [--listen 127.0.0.1:8384] [--data-dir <pfad>] [--no-browser]
+maidsync [--listen 127.0.0.1:8394] [--data-dir <pfad>] [--no-browser]
 ```
 
 ## Selbst bauen

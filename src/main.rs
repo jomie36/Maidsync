@@ -6,9 +6,14 @@ use maidsync::p2p::accept_loop;
 use maidsync::protocol::ALPN;
 use maidsync::state::AppState;
 use maidsync::web;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+const DEFAULT_PORT: u16 = 8394;
 
 fn default_data_dir() -> PathBuf {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
@@ -20,8 +25,8 @@ fn default_data_dir() -> PathBuf {
     }
 }
 
-fn parse_args() -> Result<(SocketAddr, PathBuf, bool)> {
-    let mut listen: SocketAddr = "127.0.0.1:8384".parse().unwrap();
+fn parse_args() -> Result<(Option<SocketAddr>, PathBuf, bool)> {
+    let mut listen: Option<SocketAddr> = None;
     let mut data_dir = default_data_dir();
     let mut no_browser = false;
     let mut args = std::env::args().skip(1);
@@ -29,7 +34,7 @@ fn parse_args() -> Result<(SocketAddr, PathBuf, bool)> {
         match arg.as_str() {
             "--listen" => {
                 let val = args.next().context("missing value for --listen")?;
-                listen = val.parse().context("invalid --listen socket address")?;
+                listen = Some(val.parse().context("invalid --listen socket address")?);
             }
             "--data-dir" => {
                 let val = args.next().context("missing value for --data-dir")?;
@@ -38,7 +43,7 @@ fn parse_args() -> Result<(SocketAddr, PathBuf, bool)> {
             "--no-browser" => no_browser = true,
             "--help" | "-h" => {
                 println!(
-                    "Usage: maidsync [--listen 127.0.0.1:8384] [--data-dir <path>] [--no-browser]"
+                    "Usage: maidsync [--listen 127.0.0.1:{DEFAULT_PORT}] [--data-dir <path>] [--no-browser]"
                 );
                 std::process::exit(0);
             }
@@ -46,6 +51,51 @@ fn parse_args() -> Result<(SocketAddr, PathBuf, bool)> {
         }
     }
     Ok((listen, data_dir, no_browser))
+}
+
+async fn is_maidsync_running(addr: SocketAddr) -> bool {
+    let Ok(Ok(mut stream)) =
+        tokio::time::timeout(Duration::from_secs(1), TcpStream::connect(addr)).await
+    else {
+        return false;
+    };
+    let req = b"GET /api/state HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    if stream.write_all(req).await.is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 1024];
+    let n = tokio::time::timeout(Duration::from_secs(1), stream.read(&mut buf))
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .unwrap_or(0);
+    String::from_utf8_lossy(&buf[..n]).contains("\"device_id\"")
+}
+
+async fn bind_first_free(start_port: u16) -> Result<(TcpListener, SocketAddr)> {
+    let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    for port in start_port..=start_port.saturating_add(16) {
+        if let Ok(listener) = TcpListener::bind(SocketAddr::new(ip, port)).await {
+            let addr = listener.local_addr()?;
+            return Ok((listener, addr));
+        }
+    }
+    let listener = TcpListener::bind(SocketAddr::new(ip, 0))
+        .await
+        .context("failed to bind web UI on any local port")?;
+    let addr = listener.local_addr()?;
+    Ok((listener, addr))
+}
+
+async fn bind_web_listener(explicit: Option<SocketAddr>) -> Result<(TcpListener, SocketAddr)> {
+    if let Some(addr) = explicit {
+        let listener = TcpListener::bind(addr)
+            .await
+            .with_context(|| format!("failed to bind web UI on {addr}"))?;
+        let actual = listener.local_addr()?;
+        return Ok((listener, actual));
+    }
+    bind_first_free(DEFAULT_PORT).await
 }
 
 fn open_browser(url: &str) {
@@ -61,7 +111,19 @@ fn open_browser(url: &str) {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let (listen_addr, data_dir, no_browser) = parse_args()?;
+    let (explicit_listen, data_dir, no_browser) = parse_args()?;
+    let default_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_PORT);
+    if explicit_listen.is_none() && is_maidsync_running(default_addr).await {
+        let url = format!("http://{default_addr}");
+        println!("Maidsync läuft bereits unter {url}");
+        if !no_browser {
+            open_browser(&url);
+        }
+        return Ok(());
+    }
+
+    let (listener, listen_addr) = bind_web_listener(explicit_listen).await?;
+
     let secret_key = load_or_create_secret_key(&data_dir)?;
     let config_path = data_dir.join("config.json");
     let config = load_config(&config_path)?;
@@ -75,10 +137,6 @@ async fn main() -> Result<()> {
 
     let state = Arc::new(AppState::new(endpoint, config_path, config));
     let p2p_task = tokio::spawn(accept_loop(state.clone()));
-
-    let listener = tokio::net::TcpListener::bind(listen_addr)
-        .await
-        .with_context(|| format!("failed to bind web UI on {listen_addr}"))?;
 
     let url = format!("http://{listen_addr}");
     println!("Maidsync gestartet");
@@ -98,4 +156,17 @@ async fn main() -> Result<()> {
     p2p_task.abort();
     state.endpoint.close().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn bind_first_free_skips_occupied_port() {
+        let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let busy_port = occupied.local_addr().unwrap().port();
+        let (_fallback, fallback_addr) = bind_first_free(busy_port).await.unwrap();
+        assert_ne!(fallback_addr.port(), busy_port);
+    }
 }
