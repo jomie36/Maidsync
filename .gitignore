@@ -1,0 +1,4 @@
+/target
+maidsync-data/
+*.part
+.DS_Store
