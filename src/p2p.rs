@@ -612,6 +612,7 @@ pub async fn download_folder_conn(
     rel_dir: &str,
     dest_root: &Path,
 ) -> Result<()> {
+    tokio::fs::create_dir_all(dest_root).await?;
     let mut stack = vec![rel_dir.replace('\\', "/").trim_matches('/').to_string()];
     let base_prefix = stack[0].clone();
 

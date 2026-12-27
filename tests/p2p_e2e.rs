@@ -2,8 +2,8 @@ use iroh::endpoint::presets;
 use iroh::Endpoint;
 use maidsync::config::{new_id, Config, Friend, SharedFolder};
 use maidsync::p2p::{
-    accept_loop, connect_addr, download_file_conn, list_entries_conn, list_folders_conn,
-    ping_conn, upload_file_conn,
+    accept_loop, connect_addr, download_file_conn, download_folder_conn, list_entries_conn,
+    list_folders_conn, ping_conn, upload_file_conn,
 };
 use maidsync::protocol::ALPN;
 use maidsync::state::AppState;
@@ -140,6 +140,164 @@ async fn p2p_auth_browse_ondemand_download_and_upload() {
 
     accept_task.abort();
     ep_stranger.close().await;
+    ep_friend.close().await;
+    ep_host.close().await;
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn p2p_isolation_traversal_recursive_folder_and_empty_file() {
+    let root = temp_dir("security");
+    let shared_dir = root.join("shared");
+    let nested_dir = shared_dir.join("tree").join("deep");
+    let private_dir = root.join("private");
+    let dl_dir = root.join("downloads");
+    let up_src_dir = root.join("up_src");
+    for d in [&nested_dir, &private_dir, &dl_dir, &up_src_dir] {
+        fs::create_dir_all(d).unwrap();
+    }
+
+    fs::write(shared_dir.join("tree").join("hello.txt"), b"nested hello").unwrap();
+    fs::write(nested_dir.join("empty.bin"), b"").unwrap();
+    fs::write(private_dir.join("secret.txt"), b"top secret").unwrap();
+    let local_up = up_src_dir.join("nested_up.txt");
+    fs::write(&local_up, b"uploaded into subdir").unwrap();
+
+    let ep_host = make_endpoint().await;
+    let ep_friend = make_endpoint().await;
+    let host_id = ep_host.id().to_string();
+    let friend_id = ep_friend.id().to_string();
+
+    let host_cfg = Config {
+        device_name: "Host-Sec".into(),
+        friends: vec![Friend {
+            device_id: friend_id.clone(),
+            name: "Friend-Sec".into(),
+        }],
+        folders: vec![
+            SharedFolder {
+                id: "shared".into(),
+                label: "Shared".into(),
+                path: shared_dir.to_string_lossy().into_owned(),
+                shared_with: vec![friend_id.clone()],
+                allow_upload: true,
+            },
+            SharedFolder {
+                id: "private".into(),
+                label: "Private".into(),
+                path: private_dir.to_string_lossy().into_owned(),
+                shared_with: Vec::new(),
+                allow_upload: true,
+            },
+        ],
+    };
+    let friend_cfg = Config {
+        device_name: "Friend-Sec".into(),
+        friends: vec![Friend {
+            device_id: host_id.clone(),
+            name: "Host-Sec".into(),
+        }],
+        folders: Vec::new(),
+    };
+
+    let host_state = Arc::new(AppState::new(ep_host.clone(), root.join("host.json"), host_cfg));
+    let friend_state = Arc::new(AppState::new(
+        ep_friend.clone(),
+        root.join("friend.json"),
+        friend_cfg,
+    ));
+    let accept_task = tokio::spawn(accept_loop(host_state.clone()));
+    let conn = connect_addr(&ep_friend, ep_host.addr())
+        .await
+        .expect("friend connect");
+
+    // 1. Unshared folder is hidden and rejected on list, download, and upload.
+    let folders = list_folders_conn(&conn).await.unwrap();
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].id, "shared");
+    assert!(list_entries_conn(&conn, "private", "").await.is_err());
+    assert!(download_file_conn(
+        &friend_state,
+        &conn,
+        &host_id,
+        "private",
+        "secret.txt",
+        &dl_dir.join("secret.txt"),
+    )
+    .await
+    .is_err());
+    assert!(upload_file_conn(&friend_state, &conn, &host_id, "private", &local_up, "")
+        .await
+        .is_err());
+
+    // 2. Path traversal over P2P is rejected without crashing host.
+    for bad in ["../private/secret.txt", "C:/Windows"] {
+        assert!(list_entries_conn(&conn, "shared", bad).await.is_err());
+        assert!(download_file_conn(
+            &friend_state,
+            &conn,
+            &host_id,
+            "shared",
+            bad,
+            &dl_dir.join("bad.out"),
+        )
+        .await
+        .is_err());
+    }
+    assert!(upload_file_conn(
+        &friend_state,
+        &conn,
+        &host_id,
+        "shared",
+        &local_up,
+        "../private",
+    )
+    .await
+    .is_err());
+
+    // 3. Recursive folder download including a 0-byte file.
+    let tree_dest = dl_dir.join("tree");
+    download_folder_conn(&friend_state, &conn, &host_id, "shared", "tree", &tree_dest)
+        .await
+        .expect("recursive download");
+    assert_eq!(
+        fs::read(tree_dest.join("hello.txt")).unwrap(),
+        b"nested hello"
+    );
+    assert_eq!(fs::read(tree_dest.join("deep").join("empty.bin")).unwrap(), b"");
+
+    // 4. Download must never overwrite an existing local file.
+    let existing = dl_dir.join("keep.txt");
+    fs::write(&existing, b"original local content").unwrap();
+    assert!(download_file_conn(
+        &friend_state,
+        &conn,
+        &host_id,
+        "shared",
+        "tree/hello.txt",
+        &existing,
+    )
+    .await
+    .is_err());
+    assert_eq!(fs::read(&existing).unwrap(), b"original local content");
+
+    // 5. Upload into a new nested subdirectory creates it and writes exact bytes.
+    upload_file_conn(
+        &friend_state,
+        &conn,
+        &host_id,
+        "shared",
+        &local_up,
+        "nested/sub",
+    )
+    .await
+    .expect("nested upload");
+    assert_eq!(
+        fs::read(shared_dir.join("nested").join("sub").join("nested_up.txt")).unwrap(),
+        b"uploaded into subdir"
+    );
+
+    accept_task.abort();
     ep_friend.close().await;
     ep_host.close().await;
     let _ = fs::remove_dir_all(root);

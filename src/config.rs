@@ -195,6 +195,9 @@ mod tests {
         assert!(resolve_safe_path(&root, r"\\server\share", false).is_err());
         assert!(resolve_safe_path(&root, "C:/Windows", false).is_err());
         assert!(resolve_safe_path(&root, "sub\0evil", false).is_err());
+        assert!(resolve_safe_path(&root, r"\Windows", false).is_err());
+        assert!(resolve_safe_path(&root, "a/b/c/../../../../escape", false).is_err());
+        assert!(resolve_safe_path(&root, "sub/does-not-exist.txt", true).is_err());
 
         let ok_root = resolve_safe_path(&root, "", true).unwrap();
         assert_eq!(ok_root, root.canonicalize().unwrap());
@@ -233,6 +236,27 @@ mod tests {
         save_config(&cfg_path, &cfg).unwrap();
         let loaded = load_config(&cfg_path).unwrap();
         assert_eq!(cfg, loaded);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn corrupted_config_and_secret_key_return_errors() {
+        let dir = temp_dir("corrupt");
+
+        let cfg_path = dir.join("config.json");
+        fs::write(&cfg_path, b"{not valid json").unwrap();
+        assert!(load_config(&cfg_path).is_err());
+
+        let bad_hex_dir = dir.join("bad_hex");
+        fs::create_dir_all(&bad_hex_dir).unwrap();
+        fs::write(bad_hex_dir.join("secret.key"), b"zzzz").unwrap();
+        assert!(load_or_create_secret_key(&bad_hex_dir).is_err());
+
+        let short_key_dir = dir.join("short_key");
+        fs::create_dir_all(&short_key_dir).unwrap();
+        fs::write(short_key_dir.join("secret.key"), b"00112233").unwrap();
+        assert!(load_or_create_secret_key(&short_key_dir).is_err());
 
         let _ = fs::remove_dir_all(dir);
     }
