@@ -20,9 +20,10 @@ fn default_data_dir() -> PathBuf {
     }
 }
 
-fn parse_args() -> Result<(SocketAddr, PathBuf)> {
+fn parse_args() -> Result<(SocketAddr, PathBuf, bool)> {
     let mut listen: SocketAddr = "127.0.0.1:8384".parse().unwrap();
     let mut data_dir = default_data_dir();
+    let mut no_browser = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -34,19 +35,33 @@ fn parse_args() -> Result<(SocketAddr, PathBuf)> {
                 let val = args.next().context("missing value for --data-dir")?;
                 data_dir = PathBuf::from(val);
             }
+            "--no-browser" => no_browser = true,
             "--help" | "-h" => {
-                println!("Usage: maidsync [--listen 127.0.0.1:8384] [--data-dir <path>]");
+                println!(
+                    "Usage: maidsync [--listen 127.0.0.1:8384] [--data-dir <path>] [--no-browser]"
+                );
                 std::process::exit(0);
             }
             other => bail!("unknown argument: {other}"),
         }
     }
-    Ok((listen, data_dir))
+    Ok((listen, data_dir, no_browser))
+}
+
+fn open_browser(url: &str) {
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let (listen_addr, data_dir) = parse_args()?;
+    let (listen_addr, data_dir, no_browser) = parse_args()?;
     let secret_key = load_or_create_secret_key(&data_dir)?;
     let config_path = data_dir.join("config.json");
     let config = load_config(&config_path)?;
@@ -65,10 +80,14 @@ async fn main() -> Result<()> {
         .await
         .with_context(|| format!("failed to bind web UI on {listen_addr}"))?;
 
+    let url = format!("http://{listen_addr}");
     println!("Maidsync gestartet");
-    println!("  Web-UI:    http://{listen_addr}");
+    println!("  Web-UI:    {url}");
     println!("  Geräte-ID: {}", state.device_id);
     println!("  Daten:     {}", data_dir.display());
+    if !no_browser {
+        open_browser(&url);
+    }
 
     axum::serve(listener, web::router(state.clone()))
         .with_graceful_shutdown(async {
