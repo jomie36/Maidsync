@@ -1,31 +1,40 @@
 # AGENTS.md — AI Assistant Guide for Maidsync
 
-This file gives AI coding assistants (and human contributors) the mandatory rules and context for working on **Maidsync**.
+This file defines the mandatory rules and context for all AI coding assistants (and human contributors) working on **Maidsync**.
 
-## 1. Project Overview
+## 1. Project Overview & Stack
 
-**Maidsync** is a collaborative co-op tool maintained by multiple contributors (and their AI assistants).
+**Maidsync** is a collaborative co-op P2P on-demand folder-sharing tool (Syncthing-style Device IDs and per-folder friend permissions, where files are transferred only when a friend selects and downloads them; optional upload permission per folder).
 
-*Update this section and Section 4 once the project scope, target platform, and tech stack are decided.*
+- **Core daemon & networking:** Rust single binary (`iroh 1` QUIC P2P + Ed25519 Device ID + NAT traversal/relay via `presets::N0`).
+- **Local Web UI:** `axum 0.8` server on default port `8394` (with existing-instance check and automatic free-port fallback), serving embedded single-file `src/ui.html` (no Node/Vite build, no external CDNs).
+- **Native dialogs & packaging:** `rfd` OS file/folder picker; Windows installer via Inno Setup (`installer/maidsync.iss`), built automatically by `.github/workflows/release.yml` on tag `v*`.
 
-## 2. Co-op Git & Pull Request Rules (Mandatory)
+## 2. Co-op Git, PR, Release & Issue Rules (Mandatory)
 
-- **Never push directly to `main`.** Always work on a dedicated branch (`feat/<name>`, `fix/<name>`, or `chore/<name>`) and open a **Pull Request** on GitHub.
+- **Always open a Pull Request — never push directly to `main`.** Fetch `origin` and branch from the latest `origin/main` using `feat/<name>`, `fix/<name>`, or `chore/<name>`.
+- **Stop at the Pull Request.** Do **not** merge PRs, do **not** create or push Git tags (`v*`), do **not** trigger or publish GitHub Releases, and do **not** wait/block on long CI or release runs unless a human explicitly asks you to do that exact step.
 - **Never force-push shared branches** (`main` or another contributor's active branch).
-- **Sync before starting work:** Fetch `origin` and base new branches on the latest `origin/main` to avoid merge conflicts.
-- **Never merge PRs without explicit human approval.** Opening a PR is the end of the AI workflow unless a maintainer explicitly asks to merge.
-- **Keep PRs small, focused, and reviewable.** Include a clear summary and verification steps in every PR description.
+- **Document problems in GitHub Issues.** Record bugs, crashes, and known issues as GitHub Issues and link them in the fixing PR (`Closes #<id>`).
+- **Keep PRs small, focused, and reviewable.** Every PR description must include a short summary, exact verification steps, and an honest note on anything skipped or unverified.
 
-## 3. No Mock Data & Security Rules (Mandatory)
+## 3. No Mock Data, Safety & Code Discipline (Mandatory)
 
-- **Never commit mock data, demo/placeholder content, fake users, fake telemetry/stats, or placeholder stubs (`TODO: mock`).** Use real state and clean empty states in committed code.
-- **Never commit secrets, tokens, API keys, passwords, local `.env` files, or large binaries.**
-- **Never delete or overwrite existing user data, databases, or unrelated collaborator work** without explicit approval.
-- **Ask before making major changes:** Confirm with the maintainers before adding major dependencies, switching frameworks, or altering the project architecture.
-- **Prefer the smallest complete change** that fully solves the task—avoid unnecessary abstractions, boilerplate, or unrequested features.
+- **No mock data:** Never commit mock data, demo/placeholder content, fake users/telemetry/stats, or placeholder stubs (`TODO: mock`). Use real state and clean empty states.
+- **No secrets or binaries:** Never commit secrets, tokens, API keys, passwords, `secret.key`, local `.env` files, or build/installer outputs (`target/`, `dist/`, `*.exe`).
+- **Protect user data & collaborator work:** Never overwrite existing user files/data (downloads/uploads must never silently overwrite) or unrelated collaborator changes without explicit approval.
+- **Security & diagnostics by default:** Validate all remote paths with `resolve_safe_path` against traversal/symlink escapes, check friend allowlist and per-folder permissions (`shared_with`, `allow_upload`) on every P2P request, and log fatal errors to `<data-dir>/maidsync.log` rather than failing silently.
+- **Smallest complete change:** Avoid unnecessary abstractions, boilerplate, or unrequested features. Ask before adding major dependencies, switching frameworks, or changing architecture.
 
 ## 4. Verification & Conventions
 
-- Run all relevant build, lint, typecheck, and test commands before committing or opening a PR. *(Add exact project commands here once the stack is set up.)*
-- Write code, identifiers, comments, and commit messages in **English**.
+Run the relevant checks before opening a PR:
+
+```bash
+cargo test
+cargo build --release   # or `cargo check --release` if maidsync.exe is currently running
+cargo clippy --all-targets -- -D warnings   # if installed
+```
+
+- Write code, identifiers, comments, commit messages, PR titles, and Issue titles in **English**.
 - Reply to contributors in whatever language they use (e.g., German or English).
