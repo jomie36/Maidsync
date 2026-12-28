@@ -12,10 +12,14 @@ This file defines the mandatory rules and context for all AI coding assistants (
 
 ## 2. Co-op Git, PR, Release & Issue Rules (Mandatory)
 
-- **Always open a Pull Request — never push directly to `main`.** Fetch `origin` and branch from the latest `origin/main` using `feat/<name>`, `fix/<name>`, or `chore/<name>`.
-- **Stop at the Pull Request.** Do **not** merge PRs, do **not** create or push Git tags (`v*`), do **not** trigger or publish GitHub Releases, and do **not** wait/block on long CI or release runs unless a human explicitly asks you to do that exact step.
+- **Never push directly to `main`.** Always work on a dedicated branch (`feat/<name>`, `fix/<name>`, or `chore/<name>`) based on the latest `origin/main`.
+- **Only push or open a Pull Request when explicitly asked.** Work, build, and test locally first; do **not** push branches or create/update GitHub Pull Requests automatically after every change unless the user explicitly asks you to push or open a PR.
+- **Document all bugs in GitHub Issues — even small ones.** Record every bug, crash, or defect (big or small) as a GitHub Issue and link it in the fixing PR (`Closes #<id>`).
+- **Prepare an automatic Release on every final/release PR (SemVer):** Whenever the user explicitly asks to open a Pull Request for a final update or bugfix, bump the version in `Cargo.toml`, `Cargo.lock`, and `installer/maidsync.iss` so that merging the PR into `main` automatically triggers `.github/workflows/release.yml` to build and publish a new GitHub Release (no manual `git tag` required):
+  - **Small bugfix / issue fix:** increment the **patch** (rightmost) number (e.g. `0.2.0` → `0.2.1`).
+  - **Larger update / new features:** increment the **minor** (middle) number and reset patch to `0` (e.g. `0.1.1` → `0.2.0`).
+- **Stop at the Pull Request.** Do **not** merge PRs yourself, and do **not** wait/block on long CI or release runs unless a human explicitly asks you to do that exact step.
 - **Never force-push shared branches** (`main` or another contributor's active branch).
-- **Document problems in GitHub Issues.** Record bugs, crashes, and known issues as GitHub Issues and link them in the fixing PR (`Closes #<id>`).
 - **Keep PRs small, focused, and reviewable.** Every PR description must include a short summary, exact verification steps, and an honest note on anything skipped or unverified.
 
 ## 3. No Mock Data, Safety & Code Discipline (Mandatory)
