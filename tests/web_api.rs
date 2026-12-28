@@ -200,19 +200,46 @@ async fn web_api_crud_and_validation() {
     let (st, _) = http_req(addr, "POST", "/api/upload", Some(&bad_up)).await;
     assert_eq!(st, 400);
 
-    // PUT /api/settings upload limit (Gaming Mode)
-    let (st, body) = http_req(
+    // PUT /api/settings upload limit (Gaming Mode) + extended settings & validation
+    let valid_settings = json!({
+        "upload_limit_kbps": 5120,
+        "default_download_dir": share_dir.to_string_lossy(),
+        "monitor_interval_secs": 30,
+        "default_explorer_view": "tiles",
+        "theme": "arctic",
+        "notify_transfers": false
+    })
+    .to_string();
+    let (st, body) = http_req(addr, "PUT", "/api/settings", Some(&valid_settings)).await;
+    assert_eq!(st, 200);
+    let parsed_set: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(parsed_set["upload_limit_kbps"], 5120);
+    assert_eq!(parsed_set["monitor_interval_secs"], 30);
+    assert_eq!(parsed_set["default_explorer_view"], "tiles");
+    assert_eq!(parsed_set["theme"], "arctic");
+    assert_eq!(parsed_set["notify_transfers"], false);
+
+    let (st, _) = http_req(addr, "PUT", "/api/settings", Some(r#"{"theme":"neon"}"#)).await;
+    assert_eq!(st, 400);
+    let (st, _) = http_req(
         addr,
         "PUT",
         "/api/settings",
-        Some(r#"{"upload_limit_kbps":5120}"#),
+        Some(r#"{"default_explorer_view":"grid"}"#),
     )
     .await;
-    assert_eq!(st, 200);
-    assert_eq!(
-        serde_json::from_str::<Value>(&body).unwrap()["upload_limit_kbps"],
-        5120
-    );
+    assert_eq!(st, 400);
+    let (st, _) = http_req(
+        addr,
+        "PUT",
+        "/api/settings",
+        Some(r#"{"monitor_interval_secs":1}"#),
+    )
+    .await;
+    assert_eq!(st, 400);
+    let bad_dl_dir = json!({ "default_download_dir": missing_dir }).to_string();
+    let (st, _) = http_req(addr, "PUT", "/api/settings", Some(&bad_dl_dir)).await;
+    assert_eq!(st, 400);
 
     // Add friend via MS1: invite code
     let invite_code = maidsync::config::encode_friend_invite(&other_id, "Max's PC");

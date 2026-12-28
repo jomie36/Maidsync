@@ -19,7 +19,6 @@ use tokio::sync::watch;
 const CHUNK_SIZE: usize = 64 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 const PING_TIMEOUT: Duration = Duration::from_secs(4);
-const MONITOR_INTERVAL: Duration = Duration::from_secs(15);
 
 pub async fn accept_loop(state: Arc<AppState>) {
     while let Some(incoming) = state.endpoint.accept().await {
@@ -87,7 +86,8 @@ pub async fn peer_monitor_loop(state: Arc<AppState>) {
         for h in handles {
             let _ = h.await;
         }
-        tokio::time::sleep(MONITOR_INTERVAL).await;
+        let secs = state.config.read().await.monitor_interval_secs.clamp(5, 300);
+        tokio::time::sleep(Duration::from_secs(secs)).await;
     }
 }
 

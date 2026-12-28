@@ -88,11 +88,23 @@ async fn build_state_json(state: &AppState) -> serde_json::Value {
     let transfers = state.list_transfers().await;
     let peer_statuses = state.get_peer_statuses().await;
     let invite_code = encode_friend_invite(&state.device_id, &cfg.device_name);
+    let data_dir = state
+        .config_path
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "data_dir": data_dir,
         "device_id": state.device_id,
         "device_name": cfg.device_name,
         "invite_code": invite_code,
         "upload_limit_kbps": cfg.upload_limit_kbps,
+        "default_download_dir": cfg.default_download_dir,
+        "monitor_interval_secs": cfg.monitor_interval_secs,
+        "default_explorer_view": cfg.default_explorer_view,
+        "theme": cfg.theme,
+        "notify_transfers": cfg.notify_transfers,
         "folders": cfg.folders,
         "friends": cfg.friends,
         "groups": cfg.groups,
@@ -153,7 +165,12 @@ async fn update_device(
 
 #[derive(Deserialize)]
 struct UpdateSettingsBody {
-    upload_limit_kbps: u64,
+    upload_limit_kbps: Option<u64>,
+    default_download_dir: Option<String>,
+    monitor_interval_secs: Option<u64>,
+    default_explorer_view: Option<String>,
+    theme: Option<String>,
+    notify_transfers: Option<bool>,
 }
 
 async fn update_settings(
@@ -161,11 +178,51 @@ async fn update_settings(
     Json(body): Json<UpdateSettingsBody>,
 ) -> Result<Json<serde_json::Value>, ApiErr> {
     let mut cfg = state.config.write().await;
-    cfg.upload_limit_kbps = body.upload_limit_kbps;
+    if let Some(limit) = body.upload_limit_kbps {
+        cfg.upload_limit_kbps = limit;
+    }
+    if let Some(dir) = body.default_download_dir {
+        let trimmed = dir.trim().to_string();
+        if !trimmed.is_empty() && !Path::new(&trimmed).is_dir() {
+            return Err(bad_req(
+                "Standard-Download-Ordner existiert nicht oder ist kein Ordner.",
+            ));
+        }
+        cfg.default_download_dir = trimmed;
+    }
+    if let Some(secs) = body.monitor_interval_secs {
+        if !(5..=300).contains(&secs) {
+            return Err(bad_req("Prüfintervall muss zwischen 5 und 300 Sekunden liegen."));
+        }
+        cfg.monitor_interval_secs = secs;
+    }
+    if let Some(view) = body.default_explorer_view {
+        if view != "details" && view != "tiles" {
+            return Err(bad_req("Ungültige Explorer-Standardansicht."));
+        }
+        cfg.default_explorer_view = view;
+    }
+    if let Some(theme) = body.theme {
+        if !matches!(theme.as_str(), "obsidian" | "arctic" | "warm") {
+            return Err(bad_req("Unbekanntes Theme."));
+        }
+        cfg.theme = theme;
+    }
+    if let Some(notify) = body.notify_transfers {
+        cfg.notify_transfers = notify;
+    }
     save_config(&state.config_path, &cfg).map_err(internal_err)?;
+    let resp = json!({
+        "upload_limit_kbps": cfg.upload_limit_kbps,
+        "default_download_dir": cfg.default_download_dir,
+        "monitor_interval_secs": cfg.monitor_interval_secs,
+        "default_explorer_view": cfg.default_explorer_view,
+        "theme": cfg.theme,
+        "notify_transfers": cfg.notify_transfers,
+    });
     drop(cfg);
     state.notify_change();
-    Ok(Json(json!({ "upload_limit_kbps": body.upload_limit_kbps })))
+    Ok(Json(resp))
 }
 
 #[derive(Deserialize)]

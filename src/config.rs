@@ -31,6 +31,22 @@ pub struct SharedFolder {
     pub allow_upload: bool,
 }
 
+fn default_monitor_interval() -> u64 {
+    15
+}
+
+fn default_explorer_view() -> String {
+    "details".to_string()
+}
+
+fn default_theme() -> String {
+    "obsidian".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Config {
     pub device_name: String,
@@ -43,6 +59,16 @@ pub struct Config {
     /// Upload speed limit in KiB/s (0 = unlimited).
     #[serde(default)]
     pub upload_limit_kbps: u64,
+    #[serde(default)]
+    pub default_download_dir: String,
+    #[serde(default = "default_monitor_interval")]
+    pub monitor_interval_secs: u64,
+    #[serde(default = "default_explorer_view")]
+    pub default_explorer_view: String,
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default = "default_true")]
+    pub notify_transfers: bool,
 }
 
 impl Default for Config {
@@ -56,6 +82,11 @@ impl Default for Config {
             groups: Vec::new(),
             folders: Vec::new(),
             upload_limit_kbps: 0,
+            default_download_dir: String::new(),
+            monitor_interval_secs: default_monitor_interval(),
+            default_explorer_view: default_explorer_view(),
+            theme: default_theme(),
+            notify_transfers: true,
         }
     }
 }
@@ -327,6 +358,7 @@ mod tests {
                 allow_upload: true,
             }],
             upload_limit_kbps: 5120,
+            ..Config::default()
         };
         assert!(folder_allows_peer(&cfg, &cfg.folders[0], "abc123"));
         assert!(!folder_allows_peer(&cfg, &cfg.folders[0], "stranger"));

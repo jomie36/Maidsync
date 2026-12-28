@@ -75,6 +75,7 @@ async fn p2p_auth_browse_ondemand_download_and_upload() {
             },
         ],
         upload_limit_kbps: 0,
+        ..Config::default()
     };
     let friend_cfg = Config {
         device_name: "Friend-B".into(),
@@ -85,6 +86,7 @@ async fn p2p_auth_browse_ondemand_download_and_upload() {
         groups: Vec::new(),
         folders: Vec::new(),
         upload_limit_kbps: 0,
+        ..Config::default()
     };
 
     let host_state = Arc::new(AppState::new(ep_host.clone(), root.join("host.json"), host_cfg));
@@ -200,6 +202,7 @@ async fn p2p_isolation_traversal_recursive_folder_and_empty_file() {
             },
         ],
         upload_limit_kbps: 0,
+        ..Config::default()
     };
     let friend_cfg = Config {
         device_name: "Friend-Sec".into(),
@@ -210,6 +213,7 @@ async fn p2p_isolation_traversal_recursive_folder_and_empty_file() {
         groups: Vec::new(),
         folders: Vec::new(),
         upload_limit_kbps: 0,
+        ..Config::default()
     };
 
     let host_state = Arc::new(AppState::new(ep_host.clone(), root.join("host.json"), host_cfg));
@@ -351,6 +355,7 @@ async fn p2p_group_share_resume_sha256_and_preview() {
             allow_upload: false,
         }],
         upload_limit_kbps: 0,
+        ..Config::default()
     };
     let friend_cfg = Config {
         device_name: "Friend-Grp".into(),
@@ -361,6 +366,7 @@ async fn p2p_group_share_resume_sha256_and_preview() {
         groups: Vec::new(),
         folders: Vec::new(),
         upload_limit_kbps: 0,
+        ..Config::default()
     };
 
     let host_state = Arc::new(AppState::new(ep_host.clone(), root.join("host.json"), host_cfg));
