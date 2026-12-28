@@ -1,13 +1,19 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 use anyhow::{bail, Context, Result};
 use iroh::endpoint::presets;
 use iroh::Endpoint;
 use maidsync::config::{load_config, load_or_create_secret_key};
-use maidsync::p2p::accept_loop;
+use maidsync::p2p::{accept_loop, peer_monitor_loop};
 use maidsync::protocol::ALPN;
-use maidsync::state::AppState;
-use maidsync::web;
+use maidsync::state::{now_unix, AppState};
+use maidsync::{tray, web};
+use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -25,10 +31,11 @@ fn default_data_dir() -> PathBuf {
     }
 }
 
-fn parse_args() -> Result<(Option<SocketAddr>, PathBuf, bool)> {
+fn parse_args() -> Result<(Option<SocketAddr>, PathBuf, bool, bool)> {
     let mut listen: Option<SocketAddr> = None;
     let mut data_dir = default_data_dir();
     let mut no_browser = false;
+    let mut no_tray = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -41,16 +48,17 @@ fn parse_args() -> Result<(Option<SocketAddr>, PathBuf, bool)> {
                 data_dir = PathBuf::from(val);
             }
             "--no-browser" => no_browser = true,
+            "--no-tray" => no_tray = true,
             "--help" | "-h" => {
                 println!(
-                    "Usage: maidsync [--listen 127.0.0.1:{DEFAULT_PORT}] [--data-dir <path>] [--no-browser]"
+                    "Usage: maidsync [--listen 127.0.0.1:{DEFAULT_PORT}] [--data-dir <path>] [--no-browser] [--no-tray]"
                 );
                 std::process::exit(0);
             }
             other => bail!("unknown argument: {other}"),
         }
     }
-    Ok((listen, data_dir, no_browser))
+    Ok((listen, data_dir, no_browser, no_tray))
 }
 
 async fn is_maidsync_running(addr: SocketAddr) -> bool {
@@ -109,9 +117,45 @@ fn open_browser(url: &str) {
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    let (explicit_listen, data_dir, no_browser) = parse_args()?;
+fn append_error_log(data_dir: &Path, msg: &str) -> PathBuf {
+    let _ = std::fs::create_dir_all(data_dir);
+    let log_path = data_dir.join("maidsync.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+    {
+        let _ = writeln!(file, "[{}] {}", now_unix(), msg);
+    }
+    log_path
+}
+
+#[cfg(all(target_os = "windows", not(debug_assertions)))]
+fn show_fatal_error(msg: &str, log_path: &Path) {
+    let _ = rfd::MessageDialog::new()
+        .set_title("Maidsync – Startfehler")
+        .set_description(format!("{msg}\n\nLog: {}", log_path.display()))
+        .set_level(rfd::MessageLevel::Error)
+        .show();
+}
+
+#[cfg(all(target_os = "windows", debug_assertions))]
+fn show_fatal_error(_msg: &str, _log_path: &Path) {
+    eprint!("\nDrücke Enter zum Beenden...");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    let _ = std::io::stdin().read_line(&mut line);
+}
+
+#[cfg(not(target_os = "windows"))]
+fn show_fatal_error(_msg: &str, _log_path: &Path) {}
+
+async fn run(
+    explicit_listen: Option<SocketAddr>,
+    data_dir: PathBuf,
+    no_browser: bool,
+    no_tray: bool,
+) -> Result<()> {
     let default_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_PORT);
     if explicit_listen.is_none() && is_maidsync_running(default_addr).await {
         let url = format!("http://{default_addr}");
@@ -137,6 +181,7 @@ async fn main() -> Result<()> {
 
     let state = Arc::new(AppState::new(endpoint, config_path, config));
     let p2p_task = tokio::spawn(accept_loop(state.clone()));
+    let monitor_task = tokio::spawn(peer_monitor_loop(state.clone()));
 
     let url = format!("http://{listen_addr}");
     println!("Maidsync gestartet");
@@ -147,15 +192,62 @@ async fn main() -> Result<()> {
         open_browser(&url);
     }
 
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+    if !no_tray {
+        tray::spawn_tray(url, shutdown_tx);
+    }
+
     axum::serve(listener, web::router(state.clone()))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = shutdown_rx.changed() => {}
+            }
         })
         .await?;
 
+    monitor_task.abort();
     p2p_task.abort();
     state.endpoint.close().await;
     Ok(())
+}
+
+#[tokio::main]
+async fn main() {
+    let fallback_dir = default_data_dir();
+    let (explicit_listen, data_dir, no_browser, no_tray) = match parse_args() {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            let msg = format!("{err:#}");
+            let log_path = append_error_log(&fallback_dir, &msg);
+            eprintln!("Fehler: {msg}\nLog: {}", log_path.display());
+            show_fatal_error(&msg, &log_path);
+            std::process::exit(1);
+        }
+    };
+
+    let panic_dir = data_dir.clone();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = format!("PANIC: {info}");
+        let log_path = append_error_log(&panic_dir, &msg);
+        eprintln!("Schwerer Fehler: {info}\nLog: {}", log_path.display());
+        if !no_browser {
+            show_fatal_error(&msg, &log_path);
+        }
+    }));
+
+    if let Err(err) = run(explicit_listen, data_dir.clone(), no_browser, no_tray).await {
+        let msg = format!("{err:#}");
+        let log_path = append_error_log(&data_dir, &msg);
+        eprintln!(
+            "Fehler beim Starten von Maidsync:\n{msg}\n\nLog: {}",
+            log_path.display()
+        );
+        if !no_browser {
+            show_fatal_error(&msg, &log_path);
+        }
+        std::process::exit(1);
+    }
 }
 
 #[cfg(test)]
@@ -168,5 +260,17 @@ mod tests {
         let busy_port = occupied.local_addr().unwrap().port();
         let (_fallback, fallback_addr) = bind_first_free(busy_port).await.unwrap();
         assert_ne!(fallback_addr.port(), busy_port);
+    }
+
+    #[test]
+    fn append_error_log_writes_message() {
+        let dir = std::env::temp_dir().join(format!(
+            "maidsync_log_test_{}",
+            maidsync::config::new_id()
+        ));
+        let log_path = append_error_log(&dir, "boom test error");
+        let content = std::fs::read_to_string(&log_path).unwrap();
+        assert!(content.contains("boom test error"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

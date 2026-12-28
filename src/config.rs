@@ -11,12 +11,22 @@ pub struct Friend {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub members: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SharedFolder {
     pub id: String,
     pub label: String,
     pub path: String,
     #[serde(default)]
     pub shared_with: Vec<String>,
+    #[serde(default)]
+    pub shared_groups: Vec<String>,
     #[serde(default)]
     pub allow_upload: bool,
 }
@@ -27,7 +37,12 @@ pub struct Config {
     #[serde(default)]
     pub friends: Vec<Friend>,
     #[serde(default)]
+    pub groups: Vec<Group>,
+    #[serde(default)]
     pub folders: Vec<SharedFolder>,
+    /// Upload speed limit in KiB/s (0 = unlimited).
+    #[serde(default)]
+    pub upload_limit_kbps: u64,
 }
 
 impl Default for Config {
@@ -38,9 +53,82 @@ impl Default for Config {
         Self {
             device_name,
             friends: Vec::new(),
+            groups: Vec::new(),
             folders: Vec::new(),
+            upload_limit_kbps: 0,
         }
     }
+}
+
+/// Returns true if `peer_id` has access to `folder` directly or through a shared group.
+pub fn folder_allows_peer(cfg: &Config, folder: &SharedFolder, peer_id: &str) -> bool {
+    if folder.shared_with.iter().any(|id| id == peer_id) {
+        return true;
+    }
+    folder.shared_groups.iter().any(|gid| {
+        cfg.groups
+            .iter()
+            .any(|g| g.id == *gid && g.members.iter().any(|m| m == peer_id))
+    })
+}
+
+/// Encodes a 1-click friend invite code: `MS1:<device_id>:<hex-name>`.
+pub fn encode_friend_invite(device_id: &str, name: &str) -> String {
+    format!("MS1:{}:{}", device_id.trim(), hex::encode(name.trim().as_bytes()))
+}
+
+/// Decodes either an `MS1:<device_id>:<hex-name>` invite code or a raw device ID.
+pub fn decode_friend_invite(input: &str, fallback_name: &str) -> Result<(String, String)> {
+    let s = input.trim();
+    if let Some(rest) = s.strip_prefix("MS1:") {
+        let (id, name_hex) = rest
+            .split_once(':')
+            .context("ungültiger Einladungscode (Format MS1:<id>:<name>)")?;
+        let id = id.trim();
+        if id.is_empty() {
+            bail!("Geräte-ID im Einladungscode fehlt");
+        }
+        let name_bytes = hex::decode(name_hex.trim()).context("ungültiger Name im Einladungscode")?;
+        let name = String::from_utf8(name_bytes).context("Name im Einladungscode ist kein UTF-8")?;
+        let final_name = if name.trim().is_empty() {
+            fallback_name.trim().to_string()
+        } else {
+            name.trim().to_string()
+        };
+        return Ok((id.to_string(), final_name));
+    }
+    Ok((s.to_string(), fallback_name.trim().to_string()))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GroupInvitePayload {
+    name: String,
+    members: Vec<Friend>,
+}
+
+/// Encodes a group invite code: `MSG1:<hex-json>`.
+pub fn encode_group_invite(name: &str, members: &[Friend]) -> Result<String> {
+    let payload = GroupInvitePayload {
+        name: name.trim().to_string(),
+        members: members.to_vec(),
+    };
+    let json = serde_json::to_vec(&payload)?;
+    Ok(format!("MSG1:{}", hex::encode(json)))
+}
+
+/// Decodes a `MSG1:<hex-json>` group invite code.
+pub fn decode_group_invite(input: &str) -> Result<(String, Vec<Friend>)> {
+    let s = input.trim();
+    let hex_part = s
+        .strip_prefix("MSG1:")
+        .context("ungültiger Gruppencode (muss mit MSG1: beginnen)")?;
+    let bytes = hex::decode(hex_part.trim()).context("ungültiger Gruppencode (Hex)")?;
+    let payload: GroupInvitePayload =
+        serde_json::from_slice(&bytes).context("ungültiger Gruppencode (JSON)")?;
+    if payload.name.trim().is_empty() {
+        bail!("Gruppenname im Einladungscode fehlt");
+    }
+    Ok((payload.name.trim().to_string(), payload.members))
 }
 
 pub fn load_or_create_secret_key(data_dir: &Path) -> Result<SecretKey> {
@@ -225,19 +313,53 @@ mod tests {
                 device_id: "abc123".into(),
                 name: "Alex".into(),
             }],
+            groups: vec![Group {
+                id: "g1".into(),
+                name: "Squad".into(),
+                members: vec!["abc123".into()],
+            }],
             folders: vec![SharedFolder {
                 id: "f1".into(),
                 label: "Clips".into(),
                 path: dir.to_string_lossy().into_owned(),
-                shared_with: vec!["abc123".into()],
+                shared_with: Vec::new(),
+                shared_groups: vec!["g1".into()],
                 allow_upload: true,
             }],
+            upload_limit_kbps: 5120,
         };
+        assert!(folder_allows_peer(&cfg, &cfg.folders[0], "abc123"));
+        assert!(!folder_allows_peer(&cfg, &cfg.folders[0], "stranger"));
+
         save_config(&cfg_path, &cfg).unwrap();
         let loaded = load_config(&cfg_path).unwrap();
         assert_eq!(cfg, loaded);
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn invite_codes_roundtrip() {
+        let code = encode_friend_invite("deadbeef", "Max's PC");
+        assert!(code.starts_with("MS1:"));
+        let (id, name) = decode_friend_invite(&code, "Fallback").unwrap();
+        assert_eq!(id, "deadbeef");
+        assert_eq!(name, "Max's PC");
+
+        let (raw_id, raw_name) = decode_friend_invite("deadbeef", "Alex").unwrap();
+        assert_eq!(raw_id, "deadbeef");
+        assert_eq!(raw_name, "Alex");
+
+        let members = vec![Friend {
+            device_id: "id1".into(),
+            name: "Jamie".into(),
+        }];
+        let gcode = encode_group_invite("LAN Party", &members).unwrap();
+        assert!(gcode.starts_with("MSG1:"));
+        let (gname, gmembers) = decode_group_invite(&gcode).unwrap();
+        assert_eq!(gname, "LAN Party");
+        assert_eq!(gmembers, members);
+        assert!(decode_group_invite("BAD:123").is_err());
     }
 
     #[test]

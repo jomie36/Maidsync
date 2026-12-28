@@ -1,22 +1,25 @@
-use crate::config::{resolve_safe_path, SharedFolder};
+use crate::config::{folder_allows_peer, resolve_safe_path, SharedFolder};
 use crate::protocol::{
     read_frame, write_frame, FileEntry, RemoteFolderInfo, Request, Response, ALPN,
+    MAX_PREVIEW_BYTES,
 };
 use crate::state::AppState;
 use anyhow::{bail, Context, Result};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, EndpointId};
+use sha2::{Digest, Sha256};
+use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::watch;
 
 const CHUNK_SIZE: usize = 64 * 1024;
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-
-// shortcut: streaming transfer without resume, add chunked offset/hash resume if large interrupted transfers become common.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
+const PING_TIMEOUT: Duration = Duration::from_secs(4);
+const MONITOR_INTERVAL: Duration = Duration::from_secs(15);
 
 pub async fn accept_loop(state: Arc<AppState>) {
     while let Some(incoming) = state.endpoint.accept().await {
@@ -37,6 +40,54 @@ pub async fn accept_loop(state: Arc<AppState>) {
             }
             handle_connection(state, conn, remote_id).await;
         });
+    }
+}
+
+/// Periodically checks online/offline status for all configured friends.
+pub async fn peer_monitor_loop(state: Arc<AppState>) {
+    loop {
+        let (friends, own_name) = {
+            let cfg = state.config.read().await;
+            (cfg.friends.clone(), cfg.device_name.clone())
+        };
+        let mut handles = Vec::with_capacity(friends.len());
+        for friend in friends {
+            let state = state.clone();
+            let own_name = own_name.clone();
+            handles.push(tokio::spawn(async move {
+                let check = tokio::time::timeout(PING_TIMEOUT, async {
+                    let conn = connect_peer(&state.endpoint, &friend.device_id).await?;
+                    ping_conn(&conn, own_name).await
+                })
+                .await;
+                match check {
+                    Ok(Ok(remote_name)) => {
+                        state
+                            .set_peer_status(&friend.device_id, true, Some(remote_name), None)
+                            .await;
+                    }
+                    Ok(Err(err)) => {
+                        state
+                            .set_peer_status(&friend.device_id, false, None, Some(err.to_string()))
+                            .await;
+                    }
+                    Err(_) => {
+                        state
+                            .set_peer_status(
+                                &friend.device_id,
+                                false,
+                                None,
+                                Some("Zeitüberschreitung".into()),
+                            )
+                            .await;
+                    }
+                }
+            }));
+        }
+        for h in handles {
+            let _ = h.await;
+        }
+        tokio::time::sleep(MONITOR_INTERVAL).await;
     }
 }
 
@@ -73,7 +124,7 @@ async fn handle_stream(
             let folders = cfg
                 .folders
                 .iter()
-                .filter(|f| f.shared_with.iter().any(|id| id == &remote_id))
+                .filter(|f| folder_allows_peer(&cfg, f, &remote_id))
                 .map(|f| RemoteFolderInfo {
                     id: f.id.clone(),
                     label: f.label.clone(),
@@ -97,9 +148,22 @@ async fn handle_stream(
         Request::Download {
             folder_id,
             rel_path,
+            offset,
         } => {
-            return handle_serve_download(&state, &remote_id, &folder_id, &rel_path, &mut send)
-                .await;
+            return handle_serve_download(
+                &state, &remote_id, &folder_id, &rel_path, offset, &mut send,
+            )
+            .await;
+        }
+        Request::Preview {
+            folder_id,
+            rel_path,
+            max_bytes,
+        } => {
+            return handle_serve_preview(
+                &state, &remote_id, &folder_id, &rel_path, max_bytes, &mut send,
+            )
+            .await;
         }
         Request::Upload {
             folder_id,
@@ -126,7 +190,7 @@ async fn get_shared_folder(
     let cfg = state.config.read().await;
     cfg.folders
         .iter()
-        .find(|f| f.id == folder_id && f.shared_with.iter().any(|id| id == remote_id))
+        .find(|f| f.id == folder_id && folder_allows_peer(&cfg, f, remote_id))
         .cloned()
         .ok_or_else(|| "folder not shared with you".to_string())
 }
@@ -173,11 +237,115 @@ async fn list_dir_entries(root: &Path, rel_path: &str) -> Result<Vec<FileEntry>>
     Ok(entries)
 }
 
+async fn handle_serve_preview(
+    state: &Arc<AppState>,
+    remote_id: &str,
+    folder_id: &str,
+    rel_path: &str,
+    max_bytes: u64,
+    send: &mut SendStream,
+) -> Result<()> {
+    let folder = match get_shared_folder(state, remote_id, folder_id).await {
+        Ok(f) => f,
+        Err(msg) => {
+            write_frame(send, &Response::Error { message: msg }).await?;
+            let _ = send.finish();
+            return Ok(());
+        }
+    };
+    let path = match resolve_safe_path(Path::new(&folder.path), rel_path, true) {
+        Ok(p) => p,
+        Err(err) => {
+            write_frame(
+                send,
+                &Response::Error {
+                    message: err.to_string(),
+                },
+            )
+            .await?;
+            let _ = send.finish();
+            return Ok(());
+        }
+    };
+    let meta = match tokio::fs::metadata(&path).await {
+        Ok(m) if m.is_file() => m,
+        _ => {
+            write_frame(
+                send,
+                &Response::Error {
+                    message: "file not found".into(),
+                },
+            )
+            .await?;
+            let _ = send.finish();
+            return Ok(());
+        }
+    };
+    let total_size = meta.len();
+    let cap = max_bytes.min(MAX_PREVIEW_BYTES);
+    let to_send = total_size.min(cap);
+    let truncated = total_size > to_send;
+
+    let mut file = tokio::fs::File::open(&path).await?;
+    write_frame(
+        send,
+        &Response::PreviewData {
+            total_size,
+            truncated,
+            bytes_len: to_send,
+        },
+    )
+    .await?;
+
+    let mut buf = vec![0u8; CHUNK_SIZE];
+    let mut left = to_send;
+    while left > 0 {
+        let want = (left as usize).min(CHUNK_SIZE);
+        let n = file.read(&mut buf[..want]).await?;
+        if n == 0 {
+            break;
+        }
+        send.write_all(&buf[..n]).await?;
+        left -= n as u64;
+    }
+    send.flush().await?;
+    let _ = send.finish();
+    Ok(())
+}
+
+async fn hash_prefix(file: &mut tokio::fs::File, offset: u64) -> Result<Sha256> {
+    let mut hasher = Sha256::new();
+    if offset == 0 {
+        return Ok(hasher);
+    }
+    file.seek(SeekFrom::Start(0)).await?;
+    let mut buf = vec![0u8; CHUNK_SIZE];
+    let mut rem = offset;
+    while rem > 0 {
+        let want = (rem as usize).min(CHUNK_SIZE);
+        let n = file.read(&mut buf[..want]).await?;
+        if n == 0 {
+            bail!("unexpected EOF while hashing prefix");
+        }
+        hasher.update(&buf[..n]);
+        rem -= n as u64;
+    }
+    Ok(hasher)
+}
+
+async fn hash_existing_file(path: &Path) -> Result<(u64, Sha256)> {
+    let mut file = tokio::fs::File::open(path).await?;
+    let size = file.metadata().await?.len();
+    let hasher = hash_prefix(&mut file, size).await?;
+    Ok((size, hasher))
+}
+
 async fn handle_serve_download(
     state: &Arc<AppState>,
     remote_id: &str,
     folder_id: &str,
     rel_path: &str,
+    requested_offset: u64,
     send: &mut SendStream,
 ) -> Result<()> {
     let folder = match get_shared_folder(state, remote_id, folder_id).await {
@@ -217,26 +385,64 @@ async fn handle_serve_download(
         }
     };
     let size = meta.len();
+    let effective_offset = if requested_offset > 0 && requested_offset <= size {
+        requested_offset
+    } else {
+        0
+    };
     let mut file = tokio::fs::File::open(&path).await?;
-    write_frame(send, &Response::FileStream { size }).await?;
+    let mut hasher = hash_prefix(&mut file, effective_offset).await?;
+    file.seek(SeekFrom::Start(effective_offset)).await?;
+
+    write_frame(
+        send,
+        &Response::FileStream {
+            size,
+            offset: effective_offset,
+        },
+    )
+    .await?;
 
     let display_name = rel_path.replace('\\', "/");
     let (tx_id, mut cancel_rx) = state
-        .start_transfer("upload", remote_id, folder_id, &display_name, size)
+        .start_transfer(
+            "upload",
+            remote_id,
+            folder_id,
+            &display_name,
+            size,
+            effective_offset,
+        )
         .await;
 
-    let res = stream_file_to_writer(state, &tx_id, &mut file, send, size, &mut cancel_rx).await;
+    let res = stream_file_to_writer(
+        state,
+        &tx_id,
+        &mut file,
+        send,
+        size,
+        effective_offset,
+        Some(&mut hasher),
+        &mut cancel_rx,
+    )
+    .await;
     match res {
         Ok(()) => {
+            let digest = hex::encode(hasher.finalize());
+            let _ = write_frame(send, &Response::TransferDone { sha256: digest.clone() }).await;
             let _ = send.finish();
-            state.finish_transfer(&tx_id, "done", None).await;
+            state
+                .finish_transfer(&tx_id, "done", None, Some(digest))
+                .await;
         }
         Err(TransferErr::Cancelled) => {
-            state.finish_transfer(&tx_id, "cancelled", None).await;
+            state
+                .finish_transfer(&tx_id, "cancelled", None, None)
+                .await;
         }
         Err(TransferErr::Io(err)) => {
             state
-                .finish_transfer(&tx_id, "failed", Some(err.to_string()))
+                .finish_transfer(&tx_id, "failed", Some(err.to_string()), None)
                 .await;
             return Err(err);
         }
@@ -318,17 +524,20 @@ async fn handle_receive_upload(
     write_frame(send, &Response::Ready).await?;
 
     let (tx_id, mut cancel_rx) = state
-        .start_transfer("download", remote_id, folder_id, &trimmed, size)
+        .start_transfer("download", remote_id, folder_id, &trimmed, size, 0)
         .await;
 
-    let res = stream_reader_to_file(state, &tx_id, recv, &mut file, size, &mut cancel_rx).await;
+    let mut hasher = Sha256::new();
+    let res =
+        stream_reader_to_file(state, &tx_id, recv, &mut file, size, 0, Some(&mut hasher), &mut cancel_rx)
+            .await;
     drop(file);
     match res {
         Ok(()) => {
             if let Err(err) = tokio::fs::rename(&part_path, &target).await {
                 let _ = tokio::fs::remove_file(&part_path).await;
                 state
-                    .finish_transfer(&tx_id, "failed", Some(err.to_string()))
+                    .finish_transfer(&tx_id, "failed", Some(err.to_string()), None)
                     .await;
                 let _ = write_frame(
                     send,
@@ -340,14 +549,19 @@ async fn handle_receive_upload(
                 let _ = send.finish();
                 return Err(err.into());
             }
-            state.finish_transfer(&tx_id, "done", None).await;
+            let digest = hex::encode(hasher.finalize());
+            state
+                .finish_transfer(&tx_id, "done", None, Some(digest))
+                .await;
             write_frame(send, &Response::Ok).await?;
             let _ = send.finish();
             Ok(())
         }
         Err(TransferErr::Cancelled) => {
             let _ = tokio::fs::remove_file(&part_path).await;
-            state.finish_transfer(&tx_id, "cancelled", None).await;
+            state
+                .finish_transfer(&tx_id, "cancelled", None, None)
+                .await;
             let _ = write_frame(
                 send,
                 &Response::Error {
@@ -361,7 +575,7 @@ async fn handle_receive_upload(
         Err(TransferErr::Io(err)) => {
             let _ = tokio::fs::remove_file(&part_path).await;
             state
-                .finish_transfer(&tx_id, "failed", Some(err.to_string()))
+                .finish_transfer(&tx_id, "failed", Some(err.to_string()), None)
                 .await;
             let _ = write_frame(
                 send,
@@ -381,17 +595,21 @@ enum TransferErr {
     Io(anyhow::Error),
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn stream_file_to_writer(
     state: &AppState,
     tx_id: &str,
     file: &mut tokio::fs::File,
     writer: &mut SendStream,
     total: u64,
+    initial_sent: u64,
+    mut hasher: Option<&mut Sha256>,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> std::result::Result<(), TransferErr> {
     let mut buf = vec![0u8; CHUNK_SIZE];
-    let mut sent: u64 = 0;
+    let mut sent: u64 = initial_sent;
     let started = Instant::now();
+    let mut sent_this_run: u64 = 0;
     let mut last_update = Instant::now();
 
     while sent < total {
@@ -405,15 +623,30 @@ async fn stream_file_to_writer(
         if n == 0 {
             break;
         }
+        if let Some(h) = hasher.as_deref_mut() {
+            h.update(&buf[..n]);
+        }
         writer
             .write_all(&buf[..n])
             .await
             .map_err(|e| TransferErr::Io(e.into()))?;
         sent += n as u64;
+        sent_this_run += n as u64;
+
+        // Upload bandwidth throttle (Gaming Mode).
+        let limit_bps = state.upload_limit_bps().await;
+        if limit_bps > 0 {
+            let expected = Duration::from_secs_f64(sent_this_run as f64 / limit_bps as f64);
+            let elapsed = started.elapsed();
+            if expected > elapsed {
+                tokio::time::sleep(expected - elapsed).await;
+            }
+        }
+
         if last_update.elapsed() >= Duration::from_millis(200) {
             let secs = started.elapsed().as_secs_f64().max(0.001);
             state
-                .update_progress(tx_id, sent, (sent as f64 / secs) as u64)
+                .update_progress(tx_id, sent, (sent_this_run as f64 / secs) as u64)
                 .await;
             last_update = Instant::now();
         }
@@ -427,16 +660,20 @@ async fn stream_file_to_writer(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn stream_reader_to_file(
     state: &AppState,
     tx_id: &str,
     reader: &mut RecvStream,
     file: &mut tokio::fs::File,
     total: u64,
+    initial_received: u64,
+    mut hasher: Option<&mut Sha256>,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> std::result::Result<(), TransferErr> {
     let mut buf = vec![0u8; CHUNK_SIZE];
-    let mut received: u64 = 0;
+    let mut received: u64 = initial_received;
+    let mut received_this_run: u64 = 0;
     let started = Instant::now();
     let mut last_update = Instant::now();
 
@@ -454,14 +691,18 @@ async fn stream_reader_to_file(
                     "connection closed early ({received}/{total})"
                 ))
             })?;
+        if let Some(h) = hasher.as_deref_mut() {
+            h.update(&buf[..n]);
+        }
         file.write_all(&buf[..n])
             .await
             .map_err(|e| TransferErr::Io(e.into()))?;
         received += n as u64;
+        received_this_run += n as u64;
         if last_update.elapsed() >= Duration::from_millis(200) {
             let secs = started.elapsed().as_secs_f64().max(0.001);
             state
-                .update_progress(tx_id, received, (received as f64 / secs) as u64)
+                .update_progress(tx_id, received, (received_this_run as f64 / secs) as u64)
                 .await;
             last_update = Instant::now();
         }
@@ -534,6 +775,48 @@ pub async fn list_entries_conn(
     }
 }
 
+pub async fn preview_file_conn(
+    conn: &Connection,
+    folder_id: &str,
+    rel_path: &str,
+    max_bytes: u64,
+) -> Result<(Vec<u8>, u64, bool)> {
+    let (mut send, mut recv) = conn.open_bi().await?;
+    write_frame(
+        &mut send,
+        &Request::Preview {
+            folder_id: folder_id.to_string(),
+            rel_path: rel_path.to_string(),
+            max_bytes,
+        },
+    )
+    .await?;
+    let _ = send.finish();
+
+    let (total_size, truncated, bytes_len) = match read_frame::<_, Response>(&mut recv).await? {
+        Response::PreviewData {
+            total_size,
+            truncated,
+            bytes_len,
+        } => (total_size, truncated, bytes_len),
+        Response::Error { message } => bail!("{message}"),
+        other => bail!("unexpected preview response: {other:?}"),
+    };
+    if bytes_len > MAX_PREVIEW_BYTES {
+        bail!("preview payload exceeds limit");
+    }
+    let mut out = vec![0u8; bytes_len as usize];
+    let mut pos = 0usize;
+    while pos < out.len() {
+        let n = recv
+            .read(&mut out[pos..])
+            .await?
+            .context("preview stream ended early")?;
+        pos += n;
+    }
+    Ok((out, total_size, truncated))
+}
+
 pub async fn download_file_conn(
     state: &AppState,
     conn: &Connection,
@@ -552,52 +835,102 @@ pub async fn download_file_conn(
         tokio::fs::create_dir_all(parent).await?;
     }
 
+    let part_path = make_part_path(dest_file);
+    let (resume_offset, part_hasher) = if part_path.exists() {
+        hash_existing_file(&part_path).await.unwrap_or((0, Sha256::new()))
+    } else {
+        (0, Sha256::new())
+    };
+
     let (mut send, mut recv) = conn.open_bi().await?;
     write_frame(
         &mut send,
         &Request::Download {
             folder_id: folder_id.to_string(),
             rel_path: rel_path.to_string(),
+            offset: resume_offset,
         },
     )
     .await?;
     let _ = send.finish();
 
-    let size = match read_frame::<_, Response>(&mut recv).await? {
-        Response::FileStream { size } => size,
+    let (size, server_offset) = match read_frame::<_, Response>(&mut recv).await? {
+        Response::FileStream { size, offset } => (size, offset),
         Response::Error { message } => bail!("{message}"),
         other => bail!("unexpected download response: {other:?}"),
     };
 
-    let part_path = make_part_path(dest_file);
-    let mut file = tokio::fs::File::create(&part_path).await?;
+    let (mut file, mut hasher, start_offset) = if server_offset > 0 && server_offset == resume_offset
+    {
+        let mut f = tokio::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(false)
+            .open(&part_path)
+            .await?;
+        f.seek(SeekFrom::Start(server_offset)).await?;
+        (f, part_hasher, server_offset)
+    } else {
+        let f = tokio::fs::File::create(&part_path).await?;
+        (f, Sha256::new(), 0)
+    };
+
     let (tx_id, mut cancel_rx) = state
-        .start_transfer("download", peer_id, folder_id, rel_path, size)
+        .start_transfer("download", peer_id, folder_id, rel_path, size, start_offset)
         .await;
 
-    let res = stream_reader_to_file(state, &tx_id, &mut recv, &mut file, size, &mut cancel_rx).await;
+    let res = stream_reader_to_file(
+        state,
+        &tx_id,
+        &mut recv,
+        &mut file,
+        size,
+        start_offset,
+        Some(&mut hasher),
+        &mut cancel_rx,
+    )
+    .await;
     drop(file);
     match res {
         Ok(()) => {
+            let local_sha = hex::encode(hasher.finalize());
+            let verified_sha = match read_frame::<_, Response>(&mut recv).await {
+                Ok(Response::TransferDone { sha256 }) => {
+                    if sha256 != local_sha {
+                        let _ = tokio::fs::remove_file(&part_path).await;
+                        let msg = "SHA-256-Prüfsumme stimmt nicht überein (Datei verworfen)".to_string();
+                        state
+                            .finish_transfer(&tx_id, "failed", Some(msg.clone()), None)
+                            .await;
+                        bail!("{msg}");
+                    }
+                    Some(local_sha)
+                }
+                _ => Some(local_sha),
+            };
             if let Err(err) = tokio::fs::rename(&part_path, dest_file).await {
                 let _ = tokio::fs::remove_file(&part_path).await;
                 state
-                    .finish_transfer(&tx_id, "failed", Some(err.to_string()))
+                    .finish_transfer(&tx_id, "failed", Some(err.to_string()), None)
                     .await;
                 return Err(err.into());
             }
-            state.finish_transfer(&tx_id, "done", None).await;
+            state
+                .finish_transfer(&tx_id, "done", None, verified_sha)
+                .await;
             Ok(())
         }
         Err(TransferErr::Cancelled) => {
             let _ = tokio::fs::remove_file(&part_path).await;
-            state.finish_transfer(&tx_id, "cancelled", None).await;
+            state
+                .finish_transfer(&tx_id, "cancelled", None, None)
+                .await;
             bail!("download cancelled")
         }
         Err(TransferErr::Io(err)) => {
-            let _ = tokio::fs::remove_file(&part_path).await;
+            // Keep `.maidsync.part` on network/IO error so the next attempt resumes automatically.
             state
-                .finish_transfer(&tx_id, "failed", Some(err.to_string()))
+                .finish_transfer(&tx_id, "failed", Some(err.to_string()), None)
                 .await;
             Err(err)
         }
@@ -659,7 +992,7 @@ pub async fn upload_file_conn(
         .into_owned();
     let dir_norm = remote_dir.replace('\\', "/").trim_matches('/').to_string();
     let remote_rel = if dir_norm.is_empty() {
-        file_name.clone()
+        file_name
     } else {
         format!("{dir_norm}/{file_name}")
     };
@@ -684,41 +1017,56 @@ pub async fn upload_file_conn(
     }
 
     let (tx_id, mut cancel_rx) = state
-        .start_transfer("upload", peer_id, folder_id, &remote_rel, size)
+        .start_transfer("upload", peer_id, folder_id, &remote_rel, size, 0)
         .await;
 
-    let res =
-        stream_file_to_writer(state, &tx_id, &mut file, &mut send, size, &mut cancel_rx).await;
+    let mut hasher = Sha256::new();
+    let res = stream_file_to_writer(
+        state,
+        &tx_id,
+        &mut file,
+        &mut send,
+        size,
+        0,
+        Some(&mut hasher),
+        &mut cancel_rx,
+    )
+    .await;
     match res {
         Ok(()) => {
             let _ = send.finish();
             match read_frame::<_, Response>(&mut recv).await? {
                 Response::Ok => {
-                    state.finish_transfer(&tx_id, "done", None).await;
+                    let digest = hex::encode(hasher.finalize());
+                    state
+                        .finish_transfer(&tx_id, "done", None, Some(digest))
+                        .await;
                     Ok(())
                 }
                 Response::Error { message } => {
                     state
-                        .finish_transfer(&tx_id, "failed", Some(message.clone()))
+                        .finish_transfer(&tx_id, "failed", Some(message.clone()), None)
                         .await;
                     bail!("{message}")
                 }
                 other => {
                     let msg = format!("unexpected upload ack: {other:?}");
                     state
-                        .finish_transfer(&tx_id, "failed", Some(msg.clone()))
+                        .finish_transfer(&tx_id, "failed", Some(msg.clone()), None)
                         .await;
                     bail!("{msg}")
                 }
             }
         }
         Err(TransferErr::Cancelled) => {
-            state.finish_transfer(&tx_id, "cancelled", None).await;
+            state
+                .finish_transfer(&tx_id, "cancelled", None, None)
+                .await;
             bail!("upload cancelled")
         }
         Err(TransferErr::Io(err)) => {
             state
-                .finish_transfer(&tx_id, "failed", Some(err.to_string()))
+                .finish_transfer(&tx_id, "failed", Some(err.to_string()), None)
                 .await;
             Err(err)
         }

@@ -6,14 +6,16 @@
 <title>Maidsync</title>
 <style>
   :root {
-    --bg: #0f1318;
-    --panel: #171d26;
-    --panel-2: #1e2632;
+    --bg: #0e1217;
+    --panel: #161c24;
+    --panel-2: #1d2530;
+    --panel-3: #242f3d;
     --border: #2c3747;
     --text: #e6edf3;
     --muted: #8b9bb0;
     --accent: #3b9eff;
     --accent-hover: #5bb0ff;
+    --accent-soft: rgba(59,158,255,.16);
     --ok: #2ecc71;
     --warn: #f1c40f;
     --err: #e74c3c;
@@ -33,128 +35,246 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 14px 22px;
+    padding: 12px 20px;
     background: var(--panel);
     border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    z-index: 20;
   }
-  .brand { font-size: 1.2rem; font-weight: 700; letter-spacing: .3px; }
+  .brand { font-size: 1.2rem; font-weight: 700; letter-spacing: .2px; }
   .brand span { color: var(--accent); }
-  .device-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: .85rem; }
+  .device-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .84rem; }
   .id-pill {
     background: var(--panel-2);
     border: 1px solid var(--border);
     border-radius: 6px;
-    padding: 5px 10px;
+    padding: 5px 9px;
     font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-    font-size: .78rem;
-    max-width: 320px;
+    font-size: .76rem;
+    max-width: 240px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  select, input[type="text"], input[type="number"] {
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 6px 9px;
+    font-size: .84rem;
+  }
+  input[type="text"] { width: 100%; }
   main {
-    max-width: 1260px;
-    margin: 18px auto;
+    max-width: 1320px;
+    margin: 16px auto;
     padding: 0 18px 28px;
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 18px;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
   }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
   .full { grid-column: 1 / -1; }
   section {
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 16px;
+    padding: 15px;
   }
   .sec-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
     margin-bottom: 12px;
   }
-  h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+  h2 { margin: 0; font-size: .98rem; font-weight: 600; }
   button {
     background: var(--panel-2);
     color: var(--text);
     border: 1px solid var(--border);
     border-radius: 7px;
-    padding: 6px 12px;
-    font-size: .84rem;
+    padding: 6px 11px;
+    font-size: .82rem;
     cursor: pointer;
+    white-space: nowrap;
   }
-  button:hover { border-color: var(--accent); }
+  button:hover:not(:disabled) { border-color: var(--accent); background: var(--panel-3); }
   button.primary { background: var(--accent); border-color: var(--accent); color: #07121e; font-weight: 600; }
-  button.primary:hover { background: var(--accent-hover); }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   button.danger { border-color: #6b2b2b; color: #ff8f85; }
-  button.danger:hover { border-color: var(--err); }
+  button.danger:hover:not(:disabled) { border-color: var(--err); }
+  button.active { background: var(--accent-soft); border-color: var(--accent); color: #cce6ff; }
   button:disabled { opacity: .45; cursor: not-allowed; }
-  input[type="text"] {
-    background: var(--bg);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 7px;
-    padding: 7px 10px;
-    font-size: .86rem;
-    width: 100%;
-  }
   .card {
     background: var(--panel-2);
     border: 1px solid var(--border);
     border-radius: 8px;
-    padding: 12px;
-    margin-bottom: 10px;
+    padding: 11px 12px;
+    margin-bottom: 9px;
   }
   .card:last-child { margin-bottom: 0; }
   .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-  .card-title { font-weight: 600; }
+  .card-title { font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
   .meta { font-size: .78rem; color: var(--muted); word-break: break-all; margin-top: 2px; }
+  .dot {
+    width: 9px; height: 9px; border-radius: 50%; display: inline-block;
+    background: #5c6a7d; flex: 0 0 auto;
+  }
+  .dot.online { background: var(--ok); box-shadow: 0 0 6px rgba(46,204,113,.6); }
+  .dot.offline { background: var(--err); }
   .badge {
     display: inline-block;
-    font-size: .72rem;
+    font-size: .7rem;
     padding: 2px 7px;
     border-radius: 99px;
     border: 1px solid var(--border);
     color: var(--muted);
-    margin-left: 6px;
   }
   .badge.ok { border-color: #246a45; color: var(--ok); }
   .badge.upload { border-color: #2c5b8a; color: var(--accent); }
   .badge.err { border-color: #6b2b2b; color: var(--err); }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-  .empty { color: var(--muted); font-size: .86rem; padding: 14px 0; text-align: center; }
+  .empty { color: var(--muted); font-size: .85rem; padding: 14px 0; text-align: center; }
   .bar-bg { height: 7px; background: var(--bg); border-radius: 99px; overflow: hidden; margin-top: 6px; }
-  .bar-fill { height: 100%; background: var(--accent); transition: width .2s; }
+  .bar-fill { height: 100%; background: var(--accent); transition: width .18s; }
   .bar-fill.ok { background: var(--ok); }
   .bar-fill.err { background: var(--err); }
+  .inline-err {
+    display: none;
+    margin-top: 10px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--err);
+    background: rgba(231,76,60,.12);
+    color: #ffb3aa;
+    font-size: .82rem;
+  }
   dialog {
     background: var(--panel);
     color: var(--text);
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 18px;
-    width: min(560px, 94vw);
+    width: min(560px, 95vw);
   }
-  dialog.wide { width: min(860px, 96vw); }
-  dialog::backdrop { background: rgba(0,0,0,.62); }
-  label.field { display: block; font-size: .82rem; color: var(--muted); margin: 10px 0 4px; }
+  dialog::backdrop { background: rgba(0,0,0,.64); }
+  dialog.explorer {
+    width: min(1160px, 97vw);
+    height: min(82vh, 760px);
+    padding: 0;
+    overflow: hidden;
+  }
+  dialog.explorer[open] { display: flex; flex-direction: column; }
+  dialog.preview { width: min(920px, 96vw); }
+  label.field { display: block; font-size: .8rem; color: var(--muted); margin: 10px 0 4px; }
   .row { display: flex; gap: 8px; align-items: center; }
-  .checks { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
-  .checks label { display: flex; align-items: center; gap: 8px; font-size: .85rem; }
-  .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-  table { width: 100%; border-collapse: collapse; font-size: .85rem; }
-  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
-  th { color: var(--muted); font-weight: 500; font-size: .78rem; }
-  tr:hover td { background: rgba(255,255,255,.02); }
-  .link { color: var(--accent); cursor: pointer; text-decoration: none; }
-  .link:hover { text-decoration: underline; }
-  .toast {
-    position: fixed; bottom: 18px; right: 18px;
-    background: var(--panel-2); border: 1px solid var(--accent);
-    border-radius: 8px; padding: 9px 14px; font-size: .84rem;
-    display: none; z-index: 99; max-width: 420px;
+  .checks { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; max-height: 150px; overflow: auto; }
+  .checks label { display: flex; align-items: center; gap: 8px; font-size: .84rem; }
+  .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
+  /* Windows Explorer Layout */
+  .exp-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px; background: var(--panel-2); border-bottom: 1px solid var(--border);
   }
+  .exp-toolbar {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  .exp-address {
+    flex: 1; min-width: 200px;
+    display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 7px;
+    padding: 4px 8px; font-size: .82rem; min-height: 31px;
+  }
+  .crumb { cursor: pointer; padding: 1px 5px; border-radius: 4px; color: var(--text); }
+  .crumb:hover { background: var(--panel-3); color: var(--accent); }
+  .crumb-sep { color: var(--muted); font-size: .75rem; }
+  .exp-body { flex: 1; display: grid; grid-template-columns: 230px 1fr; min-height: 0; }
+  @media (max-width: 720px) { .exp-body { grid-template-columns: 1fr; } .exp-side { display: none; } }
+  .exp-side {
+    background: #12171e; border-right: 1px solid var(--border);
+    overflow: auto; padding: 8px;
+  }
+  .tree-peer { font-size: .76rem; color: var(--muted); padding: 7px 6px 3px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .tree-item {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+    text-align: left; background: transparent; border: 1px solid transparent;
+    padding: 5px 8px; border-radius: 6px; font-size: .82rem; margin-bottom: 2px;
+  }
+  .tree-item:hover { background: var(--panel-2); }
+  .tree-item.active { background: var(--accent-soft); border-color: rgba(59,158,255,.45); }
+  .exp-main {
+    position: relative; overflow: auto; background: var(--bg);
+    user-select: none; outline: none;
+  }
+  .exp-main.drop-active::after {
+    content: "Dateien hier ablegen zum Hochladen";
+    position: absolute; inset: 8px;
+    border: 2px dashed var(--accent); border-radius: 10px;
+    background: rgba(15,19,24,.88);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 1.05rem; font-weight: 600; color: var(--accent);
+    pointer-events: none; z-index: 5;
+  }
+  table.exp-table { width: 100%; border-collapse: collapse; font-size: .83rem; }
+  table.exp-table th, table.exp-table td {
+    text-align: left; padding: 6px 10px; border-bottom: 1px solid #1e2631;
+    white-space: nowrap;
+  }
+  table.exp-table th {
+    position: sticky; top: 0; background: var(--panel); color: var(--muted);
+    font-weight: 500; font-size: .76rem; cursor: pointer; z-index: 2;
+  }
+  table.exp-table th:hover { color: var(--text); }
+  table.exp-table tr.selected td { background: var(--accent-soft); }
+  table.exp-table tr:hover:not(.selected) td { background: rgba(255,255,255,.03); }
+  .tiles-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+    gap: 10px; padding: 12px;
+  }
+  .tile {
+    border: 1px solid transparent; border-radius: 8px; padding: 10px 6px;
+    text-align: center; cursor: pointer; background: rgba(255,255,255,.01);
+  }
+  .tile:hover { background: var(--panel-2); }
+  .tile.selected { background: var(--accent-soft); border-color: rgba(59,158,255,.55); }
+  .tile-ico { font-size: 2.1rem; line-height: 1.1; }
+  .tile-name { font-size: .78rem; margin-top: 5px; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .exp-foot {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 9px 12px; background: var(--panel); border-top: 1px solid var(--border);
+    font-size: .8rem;
+  }
+  .ctx-menu {
+    position: fixed; z-index: 9999; min-width: 170px;
+    background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 5px; box-shadow: 0 10px 28px rgba(0,0,0,.5);
+    display: none;
+  }
+  .ctx-menu button {
+    display: block; width: 100%; text-align: left;
+    background: transparent; border: none; border-radius: 5px; padding: 6px 10px;
+  }
+  .ctx-menu button:hover { background: var(--accent-soft); }
+  .preview-box {
+    max-height: 62vh; overflow: auto; background: var(--bg);
+    border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+    text-align: center; margin-top: 10px;
+  }
+  .preview-box img, .preview-box video { max-width: 100%; max-height: 58vh; border-radius: 6px; }
+  .preview-box pre { text-align: left; white-space: pre-wrap; word-break: break-word; margin: 0; font-size: .8rem; }
+  .toast {
+    position: fixed; bottom: 18px; right: 18px; margin: 0;
+    background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--accent); border-radius: 8px;
+    padding: 9px 14px; font-size: .84rem; max-width: 440px;
+    z-index: 99999; box-shadow: 0 8px 24px rgba(0,0,0,.5);
+  }
+  .toast:not([data-open="true"]) { display: none; }
 </style>
 </head>
 <body>
@@ -162,9 +282,21 @@
   <div class="brand">Maid<span>sync</span></div>
   <div class="device-bar">
     <span id="deviceName" style="font-weight:600"></span>
-    <button onclick="renameDevice()">Umbenennen</button>
+    <button data-action="rename-device">Umbenennen</button>
     <div class="id-pill" id="deviceId" title="Deine Geräte-ID"></div>
-    <button onclick="copyId()">ID kopieren</button>
+    <button data-action="copy-invite" class="primary">Einladungs-Code kopieren</button>
+    <button data-action="copy-id">ID kopieren</button>
+    <label class="row" style="gap:5px;color:var(--muted);font-size:.78rem">
+      Upload-Limit:
+      <select id="uploadLimitSel" title="Gaming-Modus: Upload-Geschwindigkeit begrenzen">
+        <option value="0">Unbegrenzt</option>
+        <option value="1024">1 MB/s</option>
+        <option value="2048">2 MB/s</option>
+        <option value="5120">5 MB/s</option>
+        <option value="10240">10 MB/s</option>
+        <option value="25600">25 MB/s</option>
+      </select>
+    </label>
   </div>
 </header>
 
@@ -172,7 +304,7 @@
   <section>
     <div class="sec-head">
       <h2>Meine freigegebenen Ordner</h2>
-      <button class="primary" onclick="openFolderDialog()">+ Ordner freigeben</button>
+      <button class="primary" data-action="new-folder">+ Ordner freigeben</button>
     </div>
     <div id="foldersList"></div>
   </section>
@@ -180,15 +312,26 @@
   <section>
     <div class="sec-head">
       <h2>Freunde (Geräte)</h2>
-      <button class="primary" onclick="openFriendDialog()">+ Freund hinzufügen</button>
+      <button class="primary" data-action="new-friend">+ Freund hinzufügen</button>
     </div>
     <div id="friendsList"></div>
   </section>
 
   <section class="full">
     <div class="sec-head">
+      <h2>Gruppen</h2>
+      <div class="row">
+        <button data-action="join-group">Per Code beitreten</button>
+        <button class="primary" data-action="new-group">+ Gruppe erstellen</button>
+      </div>
+    </div>
+    <div id="groupsList"></div>
+  </section>
+
+  <section class="full">
+    <div class="sec-head">
       <h2>Übertragungen (Uploads &amp; Downloads)</h2>
-      <span class="meta">Aktualisiert live</span>
+      <span class="meta" id="connState">Live verbunden</span>
     </div>
     <div id="transfersList"></div>
   </section>
@@ -203,77 +346,151 @@
   <label class="field">Lokaler Ordnerpfad</label>
   <div class="row">
     <input type="text" id="fldPath" placeholder="C:\Pfad\zum\Ordner">
-    <button type="button" onclick="pickPath('folder', 'fldPath')">Durchsuchen…</button>
+    <button type="button" id="btnPickFld" data-action="pick-folder-input" data-target="fldPath">Durchsuchen…</button>
   </div>
-  <label class="field">Freigegeben für Freunde</label>
+  <label class="field">Freigegeben für einzelne Freunde</label>
   <div class="checks" id="fldFriends"></div>
+  <label class="field">Freigegeben für Gruppen</label>
+  <div class="checks" id="fldGroups"></div>
   <div class="checks" style="margin-top:10px">
-    <label><input type="checkbox" id="fldUpload"> Upload durch Freunde erlauben (sonst Nur-Lesen)</label>
+    <label><input type="checkbox" id="fldUpload"> Upload durch Freunde/Gruppe erlauben (sonst Nur-Lesen)</label>
   </div>
+  <div class="inline-err" id="folderErr"></div>
   <div class="dlg-foot">
-    <button type="button" onclick="folderDlg.close()">Abbrechen</button>
-    <button type="button" class="primary" onclick="saveFolder()">Speichern</button>
+    <button type="button" data-action="close-dlg" data-dlg="folderDlg">Abbrechen</button>
+    <button type="button" class="primary" data-action="save-folder">Speichern</button>
   </div>
 </dialog>
 
 <!-- Freund Dialog -->
 <dialog id="friendDlg">
   <h2>Freund hinzufügen</h2>
-  <label class="field">Name</label>
+  <label class="field">Einladungs-Code (MS1:…) oder Geräte-ID</label>
+  <input type="text" id="frId" placeholder="MS1:… oder Geräte-ID hier einfügen">
+  <label class="field">Name (optional bei MS1:-Code)</label>
   <input type="text" id="frName" placeholder="z. B. Alex">
-  <label class="field">Geräte-ID des Freundes</label>
-  <input type="text" id="frId" placeholder="Geräte-ID hier einfügen">
+  <div class="inline-err" id="friendErr"></div>
   <div class="dlg-foot">
-    <button type="button" onclick="friendDlg.close()">Abbrechen</button>
-    <button type="button" class="primary" onclick="saveFriend()">Hinzufügen</button>
+    <button type="button" data-action="close-dlg" data-dlg="friendDlg">Abbrechen</button>
+    <button type="button" class="primary" data-action="save-friend">Hinzufügen</button>
   </div>
 </dialog>
 
-<!-- Dateien beim Freund durchsuchen -->
-<dialog id="browseDlg" class="wide">
-  <div class="sec-head">
-    <h2 id="browseTitle">Dateien</h2>
-    <button onclick="browseDlg.close()">Schließen</button>
+<!-- Gruppe Dialog -->
+<dialog id="groupDlg">
+  <h2 id="groupDlgTitle">Gruppe erstellen</h2>
+  <input type="hidden" id="grpId">
+  <label class="field">Gruppenname</label>
+  <input type="text" id="grpName" placeholder="z. B. Zockergruppe, LAN-Party">
+  <label class="field">Mitglieder (Freunde)</label>
+  <div class="checks" id="grpMembers"></div>
+  <div class="inline-err" id="groupErr"></div>
+  <div class="dlg-foot">
+    <button type="button" data-action="close-dlg" data-dlg="groupDlg">Abbrechen</button>
+    <button type="button" class="primary" data-action="save-group">Speichern</button>
   </div>
-  <div class="row" style="margin-bottom:10px; flex-wrap:wrap">
-    <select id="browseFolder" onchange="onFolderChange()" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:7px 10px;"></select>
-    <span id="browsePath" class="meta" style="flex:1"></span>
-    <button id="browseUpBtn" onclick="goUp()">↑ Nach oben</button>
-    <button id="browseUploadBtn" onclick="uploadToFriend()" style="display:none">↑ Datei hochladen…</button>
+</dialog>
+
+<!-- Gruppe beitreten Dialog -->
+<dialog id="joinGroupDlg">
+  <h2>Gruppe per Code beitreten</h2>
+  <label class="field">Gruppen-Einladungscode (MSG1:…)</label>
+  <input type="text" id="joinGroupCode" placeholder="MSG1:… hier einfügen">
+  <div class="inline-err" id="joinGroupErr"></div>
+  <div class="dlg-foot">
+    <button type="button" data-action="close-dlg" data-dlg="joinGroupDlg">Abbrechen</button>
+    <button type="button" class="primary" data-action="confirm-join-group">Beitreten</button>
   </div>
-  <div style="max-height:52vh; overflow:auto; border:1px solid var(--border); border-radius:8px;">
-    <table>
-      <thead><tr><th style="width:32px"><input type="checkbox" id="selAll" onchange="toggleAll(this.checked)"></th><th>Name</th><th style="width:110px">Größe</th></tr></thead>
-      <tbody id="browseRows"></tbody>
-    </table>
+</dialog>
+
+<!-- Windows Explorer Dateibrowser -->
+<dialog id="browseDlg" class="explorer">
+  <div class="exp-head">
+    <h2 id="browseTitle">Explorer</h2>
+    <button data-action="close-dlg" data-dlg="browseDlg">Schließen</button>
   </div>
-  <div class="dlg-foot" style="justify-content:space-between; flex-wrap:wrap">
-    <div class="row" style="flex:1; min-width:260px">
-      <input type="text" id="dlDest" placeholder="Zielordner für Download (oder Durchsuchen…)">
-      <button type="button" onclick="pickPath('folder', 'dlDest')">Ziel wählen…</button>
+  <div class="exp-toolbar">
+    <button id="expBackBtn" title="Zurück">←</button>
+    <button id="expFwdBtn" title="Vorwärts">→</button>
+    <button id="expUpBtn" title="Nach oben">↑</button>
+    <div class="exp-address" id="expBreadcrumbs"></div>
+    <input type="text" id="expSearch" placeholder="Suchen…" style="width:170px">
+    <button id="expViewDetails" class="active" title="Detailansicht">≡ Liste</button>
+    <button id="expViewTiles" title="Kachelansicht">⊞ Kacheln</button>
+    <button id="expUploadBtn" style="display:none">↑ Hochladen…</button>
+  </div>
+  <div class="exp-body">
+    <aside class="exp-side" id="expTree"></aside>
+    <div class="exp-main" id="expMain" tabindex="0"></div>
+  </div>
+  <div class="inline-err" id="expErr" style="margin:0 12px 6px"></div>
+  <div class="exp-foot">
+    <span id="expStatus" class="meta">0 Elemente</span>
+    <div class="row" style="flex:1; max-width:520px">
+      <input type="text" id="dlDest" placeholder="Zielordner für Download (oder Ziel wählen…)">
+      <button type="button" id="btnPickDest" data-action="pick-folder-input" data-target="dlDest">Ziel wählen…</button>
+      <button type="button" class="primary" id="btnDownloadSel">↓ Herunterladen</button>
     </div>
-    <button type="button" class="primary" onclick="downloadSelected()">↓ Ausgewählte herunterladen</button>
   </div>
 </dialog>
 
-<div class="toast" id="toast"></div>
+<!-- Vorschau Dialog -->
+<dialog id="previewDlg" class="preview">
+  <div class="sec-head" style="margin-bottom:4px">
+    <h2 id="previewTitle">Vorschau</h2>
+    <button data-action="close-dlg" data-dlg="previewDlg">Schließen</button>
+  </div>
+  <div class="meta" id="previewMeta"></div>
+  <div class="preview-box" id="previewBody"></div>
+  <div class="dlg-foot">
+    <button type="button" class="primary" id="previewDownloadBtn">↓ Jetzt herunterladen</button>
+  </div>
+</dialog>
+
+<!-- Kontextmenü -->
+<div class="ctx-menu" id="ctxMenu"></div>
+
+<!-- Top-Layer Toast -->
+<div class="toast" id="toast" popover="manual"></div>
 
 <script>
-let appState = { device_id: '', device_name: '', folders: [], friends: [], transfers: [] };
-let friendStatuses = {};
-let browse = { friendId: '', friendName: '', folders: [], folderId: '', relPath: '', entries: [], allowUpload: false };
+let appState = {
+  device_id: '', device_name: '', invite_code: '', upload_limit_kbps: 0,
+  folders: [], friends: [], groups: [], peer_statuses: {}, transfers: []
+};
+let lastKeys = { folders: '', friends: '', groups: '', transfers: '' };
 
-const folderDlg = document.getElementById('folderDlg');
-const friendDlg = document.getElementById('friendDlg');
-const browseDlg = document.getElementById('browseDlg');
+let exp = {
+  title: '',
+  peers: [],           // [{id, name, folders: [...], error?}]
+  activePeerId: '',
+  activeFolderId: '',
+  activeFolderLabel: '',
+  allowUpload: false,
+  relPath: '',
+  history: [],
+  histIdx: -1,
+  entries: [],
+  selected: new Set(),
+  lastClickIdx: -1,
+  sortBy: 'name',
+  sortAsc: true,
+  view: 'details',
+  search: '',
+  previewTarget: null,
+};
 
-function toast(msg, isErr) {
-  const el = document.getElementById('toast');
-  el.textContent = msg;
-  el.style.borderColor = isErr ? 'var(--err)' : 'var(--accent)';
-  el.style.display = 'block';
-  clearTimeout(el._t);
-  el._t = setTimeout(() => el.style.display = 'none', 4000);
+const $ = id => document.getElementById(id);
+const folderDlg = $('folderDlg');
+const friendDlg = $('friendDlg');
+const groupDlg = $('groupDlg');
+const joinGroupDlg = $('joinGroupDlg');
+const browseDlg = $('browseDlg');
+const previewDlg = $('previewDlg');
+const ctxMenu = $('ctxMenu');
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 function fmtBytes(b) {
@@ -283,8 +500,54 @@ function fmtBytes(b) {
   return (b / Math.pow(1024, i)).toFixed(i ? 1 : 0) + ' ' + u[i];
 }
 
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function fmtDate(sec) {
+  if (!sec) return '—';
+  return new Date(sec * 1000).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+function fileIcon(entry) {
+  if (entry.is_dir) return '📁';
+  const ext = (entry.name.split('.').pop() || '').toLowerCase();
+  if (['png','jpg','jpeg','gif','webp','bmp','svg'].includes(ext)) return '🖼️';
+  if (['mp4','mkv','mov','avi','webm','m4v'].includes(ext)) return '🎬';
+  if (['mp3','wav','ogg','flac','m4a'].includes(ext)) return '🎵';
+  if (['zip','7z','rar','tar','gz'].includes(ext)) return '📦';
+  if (['pdf'].includes(ext)) return '📕';
+  if (['txt','md','log','json','csv','toml','yaml','yml','rs','js','ts','html','css'].includes(ext)) return '📝';
+  if (['exe','msi'].includes(ext)) return '⚙️';
+  return '📄';
+}
+
+function fileTypeLabel(entry) {
+  if (entry.is_dir) return 'Ordner';
+  const parts = entry.name.split('.');
+  if (parts.length < 2) return 'Datei';
+  return parts.pop().toUpperCase() + '-Datei';
+}
+
+function toast(msg, isErr) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.style.borderColor = isErr ? 'var(--err)' : 'var(--accent)';
+  el.dataset.open = 'true';
+  try {
+    if (typeof el.showPopover === 'function') {
+      if (el.matches(':popover-open')) el.hidePopover();
+      el.showPopover();
+    }
+  } catch {}
+  clearTimeout(el._t);
+  el._t = setTimeout(() => {
+    el.dataset.open = 'false';
+    try { if (typeof el.hidePopover === 'function') el.hidePopover(); } catch {}
+  }, 4200);
+}
+
+function showInlineErr(id, msg) {
+  const el = $(id);
+  if (!el) return;
+  if (!msg) { el.style.display = 'none'; el.textContent = ''; }
+  else { el.style.display = 'block'; el.textContent = msg; }
 }
 
 async function api(url, opts) {
@@ -297,144 +560,224 @@ async function api(url, opts) {
   return data;
 }
 
+async function copyText(text, okMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(okMsg);
+  } catch {
+    prompt('Kopieren (Strg+C):', text);
+  }
+}
+
+function renderHeader() {
+  $('deviceName').textContent = appState.device_name;
+  $('deviceId').textContent = appState.device_id;
+  const sel = $('uploadLimitSel');
+  const v = String(appState.upload_limit_kbps || 0);
+  if (sel.value !== v && ![...sel.options].some(o => o.value === v)) {
+    const opt = document.createElement('option');
+    opt.value = v; opt.textContent = Math.round(v / 1024) + ' MB/s';
+    sel.appendChild(opt);
+  }
+  sel.value = v;
+}
+
+function render() {
+  renderHeader();
+
+  // Only rewrite each list DOM when its serialized snapshot changed (prevents lost clicks!).
+  const fKey = JSON.stringify([appState.folders, appState.friends, appState.groups]);
+  if (fKey !== lastKeys.folders) {
+    lastKeys.folders = fKey;
+    const fList = $('foldersList');
+    if (!appState.folders.length) {
+      fList.innerHTML = '<div class="empty">Noch keine Ordner freigegeben. Klicke oben auf „+ Ordner freigeben“.</div>';
+    } else {
+      fList.innerHTML = appState.folders.map(f => {
+        const names = (f.shared_with || []).map(id => {
+          const fr = appState.friends.find(x => x.device_id === id);
+          return fr ? fr.name : id.slice(0, 8) + '…';
+        });
+        const gnames = (f.shared_groups || []).map(gid => {
+          const g = appState.groups.find(x => x.id === gid);
+          return g ? '👥 ' + g.name : gid;
+        });
+        const all = [...names, ...gnames];
+        return `<div class="card">
+          <div class="card-top">
+            <div>
+              <div class="card-title">${esc(f.label)}
+                <span class="badge ${f.allow_upload ? 'upload' : ''}">${f.allow_upload ? 'Download + Upload' : 'Nur-Lesen'}</span>
+              </div>
+              <div class="meta">${esc(f.path)}</div>
+              <div class="meta">Freigegeben für: ${all.length ? esc(all.join(', ')) : 'niemand'}</div>
+            </div>
+            <div class="actions" style="margin-top:0">
+              <button data-action="edit-folder" data-id="${esc(f.id)}">Bearbeiten</button>
+              <button class="danger" data-action="del-folder" data-id="${esc(f.id)}">Entfernen</button>
+            </div>
+          </div>
+        </div>`;
+      }).join('');
+    }
+  }
+
+  const frKey = JSON.stringify([appState.friends, appState.peer_statuses]);
+  if (frKey !== lastKeys.friends) {
+    lastKeys.friends = frKey;
+    const frList = $('friendsList');
+    if (!appState.friends.length) {
+      frList.innerHTML = '<div class="empty">Noch keine Freunde hinzugefügt. Tauscht eure Einladungs-Codes (MS1:…) aus.</div>';
+    } else {
+      frList.innerHTML = appState.friends.map(fr => {
+        const st = appState.peer_statuses[fr.device_id];
+        const dotCls = st ? (st.online ? 'online' : 'offline') : '';
+        const badge = !st ? '<span class="badge">Prüfe…</span>' : st.online
+          ? '<span class="badge ok">Online</span>'
+          : '<span class="badge err">Offline</span>';
+        return `<div class="card">
+          <div class="card-top">
+            <div>
+              <div class="card-title"><span class="dot ${dotCls}"></span>${esc(fr.name)} ${badge}</div>
+              <div class="meta" style="font-family:monospace">${esc(fr.device_id)}</div>
+            </div>
+          </div>
+          <div class="actions">
+            <button data-action="check-friend" data-id="${esc(fr.device_id)}">Prüfen</button>
+            <button class="primary" data-action="browse-friend" data-id="${esc(fr.device_id)}">Explorer öffnen</button>
+            <button class="danger" data-action="del-friend" data-id="${esc(fr.device_id)}">Entfernen</button>
+          </div>
+        </div>`;
+      }).join('');
+    }
+  }
+
+  const gKey = JSON.stringify([appState.groups, appState.friends, appState.peer_statuses]);
+  if (gKey !== lastKeys.groups) {
+    lastKeys.groups = gKey;
+    const gList = $('groupsList');
+    if (!appState.groups.length) {
+      gList.innerHTML = '<div class="empty">Noch keine Gruppen. Erstelle eine Gruppe, um Ordner für mehrere Freunde gleichzeitig freizugeben.</div>';
+    } else {
+      gList.innerHTML = appState.groups.map(g => {
+        const members = (g.members || []).map(id => {
+          const fr = appState.friends.find(x => x.device_id === id);
+          return fr ? fr.name : id.slice(0, 8) + '…';
+        });
+        return `<div class="card">
+          <div class="card-top">
+            <div>
+              <div class="card-title">👥 ${esc(g.name)} <span class="badge">${(g.members || []).length} Mitglieder</span></div>
+              <div class="meta">${members.length ? esc(members.join(', ')) : 'Noch keine weiteren Mitglieder'}</div>
+            </div>
+            <div class="actions" style="margin-top:0">
+              <button class="primary" data-action="browse-group" data-id="${esc(g.id)}">Gruppen-Explorer</button>
+              <button data-action="copy-group-invite" data-id="${esc(g.id)}">Code kopieren</button>
+              <button data-action="edit-group" data-id="${esc(g.id)}">Bearbeiten</button>
+              <button class="danger" data-action="del-group" data-id="${esc(g.id)}">Löschen</button>
+            </div>
+          </div>
+        </div>`;
+      }).join('');
+    }
+  }
+
+  const tKey = JSON.stringify(appState.transfers);
+  if (tKey !== lastKeys.transfers) {
+    lastKeys.transfers = tKey;
+    const tList = $('transfersList');
+    if (!appState.transfers.length) {
+      tList.innerHTML = '<div class="empty">Noch keine aktiven oder abgeschlossenen Übertragungen.</div>';
+    } else {
+      tList.innerHTML = appState.transfers.map(t => {
+        const pct = t.bytes_total > 0 ? Math.min(100, Math.round(t.bytes_done * 100 / t.bytes_total)) : (t.status === 'done' ? 100 : 0);
+        const cls = t.status === 'done' ? 'ok' : (t.status === 'failed' || t.status === 'cancelled' ? 'err' : '');
+        const dirLabel = t.direction === 'upload' ? '↑ Upload an' : '↓ Download von';
+        const statusMap = { active: 'Läuft', done: 'Fertig', failed: 'Fehler', cancelled: 'Abgebrochen' };
+        const shaBadge = t.sha256 ? '<span class="badge ok" title="SHA-256: ' + esc(t.sha256) + '">SHA-256 ✓</span>' : '';
+        return `<div class="card">
+          <div class="card-top">
+            <div>
+              <div class="card-title">${dirLabel} ${esc(t.peer_name)}: ${esc(t.file_name)} ${shaBadge}</div>
+              <div class="meta">${statusMap[t.status] || esc(t.status)} · ${fmtBytes(t.bytes_done)} / ${fmtBytes(t.bytes_total)}${t.status === 'active' && t.speed_bps ? ' · ' + fmtBytes(t.speed_bps) + '/s' : ''}${t.error ? ' · ' + esc(t.error) : ''}</div>
+            </div>
+            ${t.status === 'active' ? `<button class="danger" data-action="cancel-tx" data-id="${esc(t.id)}">Abbrechen</button>` : ''}
+          </div>
+          <div class="bar-bg"><div class="bar-fill ${cls}" style="width:${pct}%"></div></div>
+        </div>`;
+      }).join('');
+    }
+  }
+}
+
 async function refresh() {
   try {
     appState = await api('/api/state');
     render();
-  } catch (e) { /* keep old state on transient error */ }
+  } catch {}
 }
 
-function render() {
-  document.getElementById('deviceName').textContent = appState.device_name;
-  document.getElementById('deviceId').textContent = appState.device_id;
-
-  const fList = document.getElementById('foldersList');
-  if (!appState.folders.length) {
-    fList.innerHTML = '<div class="empty">Noch keine Ordner freigegeben. Klicke oben auf „+ Ordner freigeben“.</div>';
-  } else {
-    fList.innerHTML = appState.folders.map(f => {
-      const names = (f.shared_with || []).map(id => {
-        const fr = appState.friends.find(x => x.device_id === id);
-        return fr ? fr.name : id.slice(0, 8) + '…';
-      });
-      return `<div class="card">
-        <div class="card-top">
-          <div>
-            <div class="card-title">${esc(f.label)}
-              <span class="badge ${f.allow_upload ? 'upload' : ''}">${f.allow_upload ? 'Download + Upload' : 'Nur-Lesen'}</span>
-            </div>
-            <div class="meta">${esc(f.path)}</div>
-            <div class="meta">Freigegeben für: ${names.length ? esc(names.join(', ')) : 'niemand'}</div>
-          </div>
-          <div class="actions" style="margin-top:0">
-            <button onclick="openFolderDialog('${esc(f.id)}')">Bearbeiten</button>
-            <button class="danger" onclick="removeFolder('${esc(f.id)}')">Entfernen</button>
-          </div>
-        </div>
-      </div>`;
-    }).join('');
+function connectEvents() {
+  if (!window.EventSource) {
+    setInterval(refresh, 2000);
+    return;
   }
-
-  const frList = document.getElementById('friendsList');
-  if (!appState.friends.length) {
-    frList.innerHTML = '<div class="empty">Noch keine Freunde hinzugefügt. Tauscht eure Geräte-IDs aus.</div>';
-  } else {
-    frList.innerHTML = appState.friends.map(fr => {
-      const st = friendStatuses[fr.device_id];
-      const badge = st === undefined ? '' : st.online
-        ? '<span class="badge ok">Online</span>'
-        : '<span class="badge err">Offline</span>';
-      return `<div class="card">
-        <div class="card-top">
-          <div>
-            <div class="card-title">${esc(fr.name)} ${badge}</div>
-            <div class="meta" style="font-family:monospace">${esc(fr.device_id)}</div>
-          </div>
-        </div>
-        <div class="actions">
-          <button onclick="checkFriend('${esc(fr.device_id)}')">Status prüfen</button>
-          <button class="primary" onclick="openBrowser('${esc(fr.device_id)}','${esc(fr.name)}')">Dateien durchsuchen</button>
-          <button class="danger" onclick="removeFriend('${esc(fr.device_id)}')">Entfernen</button>
-        </div>
-      </div>`;
-    }).join('');
-  }
-
-  const tList = document.getElementById('transfersList');
-  if (!appState.transfers.length) {
-    tList.innerHTML = '<div class="empty">Noch keine aktiven oder abgeschlossenen Übertragungen.</div>';
-  } else {
-    tList.innerHTML = appState.transfers.map(t => {
-      const pct = t.bytes_total > 0 ? Math.min(100, Math.round(t.bytes_done * 100 / t.bytes_total)) : (t.status === 'done' ? 100 : 0);
-      const cls = t.status === 'done' ? 'ok' : (t.status === 'failed' || t.status === 'cancelled' ? 'err' : '');
-      const dirLabel = t.direction === 'upload' ? '↑ Upload an' : '↓ Download von';
-      const statusMap = { active: 'Läuft', done: 'Fertig', failed: 'Fehler', cancelled: 'Abgebrochen' };
-      return `<div class="card">
-        <div class="card-top">
-          <div>
-            <div class="card-title">${dirLabel} ${esc(t.peer_name)}: ${esc(t.file_name)}</div>
-            <div class="meta">${statusMap[t.status] || esc(t.status)} · ${fmtBytes(t.bytes_done)} / ${fmtBytes(t.bytes_total)}${t.status === 'active' && t.speed_bps ? ' · ' + fmtBytes(t.speed_bps) + '/s' : ''}${t.error ? ' · ' + esc(t.error) : ''}</div>
-          </div>
-          ${t.status === 'active' ? `<button class="danger" onclick="cancelTx('${esc(t.id)}')">Abbrechen</button>` : ''}
-        </div>
-        <div class="bar-bg"><div class="bar-fill ${cls}" style="width:${pct}%"></div></div>
-      </div>`;
-    }).join('');
-  }
+  const es = new EventSource('/api/events');
+  es.addEventListener('state', ev => {
+    try {
+      appState = JSON.parse(ev.data);
+      $('connState').textContent = 'Live verbunden';
+      render();
+    } catch {}
+  });
+  es.onerror = () => {
+    $('connState').textContent = 'Verbinde neu…';
+  };
 }
 
-async function copyId() {
+// --- Folder / Friend / Group Actions ---
+async function pickFolderInto(inputId, btn) {
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Dialog offen…';
+  toast('Wähle einen Ordner im Windows-Dialog (ggf. Taskleiste prüfen).');
   try {
-    await navigator.clipboard.writeText(appState.device_id);
-    toast('Geräte-ID kopiert.');
-  } catch {
-    toast('Kopieren fehlgeschlagen — bitte manuell markieren.', true);
+    const res = await api('/api/pick-folder', { method: 'POST' });
+    if (res.path) $(inputId).value = res.path;
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
   }
-}
-
-async function renameDevice() {
-  const name = prompt('Neuer Gerätename:', appState.device_name);
-  if (!name) return;
-  try {
-    await api('/api/device', { method: 'PUT', body: JSON.stringify({ device_name: name }) });
-    await refresh();
-  } catch (e) { toast(e.message, true); }
-}
-
-async function pickPath(kind, inputId) {
-  try {
-    const res = await api(kind === 'folder' ? '/api/pick-folder' : '/api/pick-file', { method: 'POST' });
-    if (res.path) document.getElementById(inputId).value = res.path;
-  } catch (e) { toast(e.message, true); }
 }
 
 function openFolderDialog(id) {
+  showInlineErr('folderErr', '');
   const existing = id ? appState.folders.find(f => f.id === id) : null;
-  document.getElementById('folderDlgTitle').textContent = existing ? 'Ordner bearbeiten' : 'Ordner freigeben';
-  document.getElementById('fldId').value = existing ? existing.id : '';
-  document.getElementById('fldLabel').value = existing ? existing.label : '';
-  document.getElementById('fldPath').value = existing ? existing.path : '';
-  document.getElementById('fldUpload').checked = existing ? !!existing.allow_upload : false;
-  const checks = document.getElementById('fldFriends');
-  if (!appState.friends.length) {
-    checks.innerHTML = '<div class="meta">Füge zuerst Freunde hinzu, um den Ordner für sie freizugeben.</div>';
-  } else {
-    checks.innerHTML = appState.friends.map(fr => {
-      const checked = existing && existing.shared_with.includes(fr.device_id) ? 'checked' : '';
-      return `<label><input type="checkbox" value="${esc(fr.device_id)}" ${checked}> ${esc(fr.name)}</label>`;
-    }).join('');
-  }
+  $('folderDlgTitle').textContent = existing ? 'Ordner bearbeiten' : 'Ordner freigeben';
+  $('fldId').value = existing ? existing.id : '';
+  $('fldLabel').value = existing ? existing.label : '';
+  $('fldPath').value = existing ? existing.path : '';
+  $('fldUpload').checked = existing ? !!existing.allow_upload : false;
+  $('fldFriends').innerHTML = appState.friends.length
+    ? appState.friends.map(fr => `<label><input type="checkbox" value="${esc(fr.device_id)}" ${existing && existing.shared_with.includes(fr.device_id) ? 'checked' : ''}> ${esc(fr.name)}</label>`).join('')
+    : '<div class="meta">Noch keine Freunde hinzugefügt.</div>';
+  $('fldGroups').innerHTML = appState.groups.length
+    ? appState.groups.map(g => `<label><input type="checkbox" value="${esc(g.id)}" ${existing && (existing.shared_groups || []).includes(g.id) ? 'checked' : ''}> 👥 ${esc(g.name)}</label>`).join('')
+    : '<div class="meta">Noch keine Gruppen erstellt.</div>';
   folderDlg.showModal();
 }
 
 async function saveFolder() {
-  const id = document.getElementById('fldId').value;
-  const shared_with = [...document.querySelectorAll('#fldFriends input:checked')].map(el => el.value);
+  showInlineErr('folderErr', '');
+  const id = $('fldId').value;
   const body = {
-    label: document.getElementById('fldLabel').value,
-    path: document.getElementById('fldPath').value,
-    shared_with,
-    allow_upload: document.getElementById('fldUpload').checked,
+    label: $('fldLabel').value,
+    path: $('fldPath').value,
+    shared_with: [...document.querySelectorAll('#fldFriends input:checked')].map(el => el.value),
+    shared_groups: [...document.querySelectorAll('#fldGroups input:checked')].map(el => el.value),
+    allow_upload: $('fldUpload').checked,
   };
   try {
     await api(id ? '/api/folders/' + encodeURIComponent(id) : '/api/folders', {
@@ -442,179 +785,569 @@ async function saveFolder() {
       body: JSON.stringify(body),
     });
     folderDlg.close();
-    await refresh();
-  } catch (e) { toast(e.message, true); }
-}
-
-async function removeFolder(id) {
-  if (!confirm('Ordnerfreigabe entfernen? (Dateien auf deiner Festplatte bleiben erhalten.)')) return;
-  try {
-    await api('/api/folders/' + encodeURIComponent(id), { method: 'DELETE' });
-    await refresh();
-  } catch (e) { toast(e.message, true); }
+    toast('Ordner gespeichert.');
+  } catch (e) { showInlineErr('folderErr', e.message); }
 }
 
 function openFriendDialog() {
-  document.getElementById('frName').value = '';
-  document.getElementById('frId').value = '';
+  showInlineErr('friendErr', '');
+  $('frName').value = '';
+  $('frId').value = '';
   friendDlg.showModal();
 }
 
 async function saveFriend() {
+  showInlineErr('friendErr', '');
   try {
     await api('/api/friends', {
       method: 'POST',
-      body: JSON.stringify({
-        name: document.getElementById('frName').value,
-        device_id: document.getElementById('frId').value,
-      }),
+      body: JSON.stringify({ name: $('frName').value, device_id: $('frId').value }),
     });
     friendDlg.close();
-    await refresh();
-  } catch (e) { toast(e.message, true); }
+    toast('Freund hinzugefügt.');
+  } catch (e) { showInlineErr('friendErr', e.message); }
 }
 
-async function removeFriend(id) {
-  if (!confirm('Freund wirklich entfernen?')) return;
+function openGroupDialog(id) {
+  showInlineErr('groupErr', '');
+  const existing = id ? appState.groups.find(g => g.id === id) : null;
+  $('groupDlgTitle').textContent = existing ? 'Gruppe bearbeiten' : 'Gruppe erstellen';
+  $('grpId').value = existing ? existing.id : '';
+  $('grpName').value = existing ? existing.name : '';
+  $('grpMembers').innerHTML = appState.friends.length
+    ? appState.friends.map(fr => `<label><input type="checkbox" value="${esc(fr.device_id)}" ${existing && existing.members.includes(fr.device_id) ? 'checked' : ''}> ${esc(fr.name)}</label>`).join('')
+    : '<div class="meta">Füge zuerst Freunde hinzu, um sie in die Gruppe aufzunehmen.</div>';
+  groupDlg.showModal();
+}
+
+async function saveGroup() {
+  showInlineErr('groupErr', '');
+  const id = $('grpId').value;
+  const body = {
+    name: $('grpName').value,
+    members: [...document.querySelectorAll('#grpMembers input:checked')].map(el => el.value),
+  };
   try {
-    await api('/api/friends/' + encodeURIComponent(id), { method: 'DELETE' });
-    delete friendStatuses[id];
-    await refresh();
-  } catch (e) { toast(e.message, true); }
+    await api(id ? '/api/groups/' + encodeURIComponent(id) : '/api/groups', {
+      method: id ? 'PUT' : 'POST',
+      body: JSON.stringify(body),
+    });
+    groupDlg.close();
+    toast('Gruppe gespeichert.');
+  } catch (e) { showInlineErr('groupErr', e.message); }
 }
 
-async function checkFriend(id) {
-  toast('Prüfe Verbindung…');
+async function confirmJoinGroup() {
+  showInlineErr('joinGroupErr', '');
   try {
-    const res = await api('/api/friends/' + encodeURIComponent(id) + '/status');
-    friendStatuses[id] = res;
-    render();
-    toast(res.online ? ('Online: ' + res.device_name) : ('Offline: ' + (res.error || 'nicht erreichbar')), !res.online);
-  } catch (e) { toast(e.message, true); }
+    await api('/api/groups/join', { method: 'POST', body: JSON.stringify({ code: $('joinGroupCode').value }) });
+    joinGroupDlg.close();
+    toast('Gruppe beigetreten — Mitglieder wurden als Freunde ergänzt.');
+  } catch (e) { showInlineErr('joinGroupErr', e.message); }
 }
 
-async function openBrowser(friendId, friendName) {
-  browse = { friendId, friendName, folders: [], folderId: '', relPath: '', entries: [], allowUpload: false };
-  document.getElementById('browseTitle').textContent = 'Dateien von ' + friendName;
-  document.getElementById('browseRows').innerHTML = '<tr><td colspan="3" class="empty">Verbinde…</td></tr>';
+// --- Windows Explorer Browser ---
+async function openExplorerForPeers(title, peerList) {
+  showInlineErr('expErr', '');
+  exp = {
+    title, peers: [], activePeerId: '', activeFolderId: '', activeFolderLabel: '',
+    allowUpload: false, relPath: '', history: [], histIdx: -1, entries: [],
+    selected: new Set(), lastClickIdx: -1, sortBy: 'name', sortAsc: true,
+    view: exp.view || 'details', search: '', previewTarget: null,
+  };
+  $('browseTitle').textContent = title;
+  $('expSearch').value = '';
+  $('expTree').innerHTML = '<div class="meta" style="padding:8px">Verbinde…</div>';
+  $('expMain').innerHTML = '<div class="empty">Verbinde mit Gerät(en)…</div>';
   browseDlg.showModal();
-  try {
-    const data = await api('/api/friends/' + encodeURIComponent(friendId) + '/folders');
-    browse.folders = data.folders || [];
-    const sel = document.getElementById('browseFolder');
-    if (!browse.folders.length) {
-      sel.innerHTML = '';
-      document.getElementById('browseUploadBtn').style.display = 'none';
-      document.getElementById('browseRows').innerHTML = '<tr><td colspan="3" class="empty">Dieser Freund hat noch keinen Ordner für dich freigegeben.</td></tr>';
-      return;
-    }
-    sel.innerHTML = browse.folders.map(f => `<option value="${esc(f.id)}">${esc(f.label)}${f.allow_upload ? ' (Upload erlaubt)' : ''}</option>`).join('');
-    browse.folderId = browse.folders[0].id;
-    browse.allowUpload = !!browse.folders[0].allow_upload;
-    await loadEntries('');
-  } catch (e) {
-    document.getElementById('browseRows').innerHTML = `<tr><td colspan="3" class="empty">${esc(e.message)}</td></tr>`;
-  }
-}
 
-async function onFolderChange() {
-  const id = document.getElementById('browseFolder').value;
-  const f = browse.folders.find(x => x.id === id);
-  browse.folderId = id;
-  browse.allowUpload = f ? !!f.allow_upload : false;
-  await loadEntries('');
-}
-
-async function loadEntries(relPath) {
-  browse.relPath = relPath;
-  document.getElementById('browsePath').textContent = '/' + relPath;
-  document.getElementById('browseUpBtn').disabled = !relPath;
-  document.getElementById('browseUploadBtn').style.display = browse.allowUpload ? '' : 'none';
-  document.getElementById('selAll').checked = false;
-  const rows = document.getElementById('browseRows');
-  rows.innerHTML = '<tr><td colspan="3" class="empty">Lade…</td></tr>';
-  try {
-    const q = new URLSearchParams({ folder_id: browse.folderId, rel_path: relPath });
-    const data = await api('/api/friends/' + encodeURIComponent(browse.friendId) + '/entries?' + q.toString());
-    browse.entries = data.entries || [];
-    if (!browse.entries.length) {
-      rows.innerHTML = '<tr><td colspan="3" class="empty">Ordner ist leer.</td></tr>';
-      return;
-    }
-    rows.innerHTML = browse.entries.map((e, i) => `
-      <tr>
-        <td><input type="checkbox" class="entryChk" data-idx="${i}"></td>
-        <td>${e.is_dir ? `<a class="link" onclick="loadEntries(browse.entries[${i}].rel_path)">📁 ${esc(e.name)}</a>` : '📄 ' + esc(e.name)}</td>
-        <td>${e.is_dir ? 'Ordner' : fmtBytes(e.size)}</td>
-      </tr>`).join('');
-  } catch (e) {
-    rows.innerHTML = `<tr><td colspan="3" class="empty">${esc(e.message)}</td></tr>`;
-  }
-}
-
-function goUp() {
-  if (!browse.relPath) return;
-  const parts = browse.relPath.split('/').filter(Boolean);
-  parts.pop();
-  loadEntries(parts.join('/'));
-}
-
-function toggleAll(checked) {
-  document.querySelectorAll('.entryChk').forEach(el => el.checked = checked);
-}
-
-async function downloadSelected() {
-  const items = [...document.querySelectorAll('.entryChk:checked')].map(el => {
-    const e = browse.entries[Number(el.dataset.idx)];
-    return { rel_path: e.rel_path, is_dir: e.is_dir };
-  });
-  if (!items.length) return toast('Bitte wähle mindestens eine Datei oder einen Ordner aus.', true);
-  let dest = document.getElementById('dlDest').value.trim();
-  if (!dest) {
+  await Promise.all(peerList.map(async p => {
     try {
-      const picked = await api('/api/pick-folder', { method: 'POST' });
-      if (!picked.path) return;
-      dest = picked.path;
-      document.getElementById('dlDest').value = dest;
-    } catch (e) { return toast(e.message, true); }
+      const data = await api('/api/friends/' + encodeURIComponent(p.id) + '/folders');
+      exp.peers.push({ id: p.id, name: p.name, folders: data.folders || [], error: null });
+    } catch (e) {
+      exp.peers.push({ id: p.id, name: p.name, folders: [], error: e.message });
+    }
+  }));
+
+  renderTree();
+  const firstWithFolder = exp.peers.find(p => p.folders.length);
+  if (firstWithFolder) {
+    const f = firstWithFolder.folders[0];
+    await navigateTo(firstWithFolder.id, f.id, f.label, !!f.allow_upload, '', true);
+  } else {
+    $('expMain').innerHTML = '<div class="empty">Keine freigegebenen Ordner erreichbar (oder Mitglieder sind offline).</div>';
+    $('expStatus').textContent = '0 Elemente';
+  }
+}
+
+function renderTree() {
+  $('expTree').innerHTML = exp.peers.map(p => {
+    const st = appState.peer_statuses[p.id];
+    const dotCls = p.error ? 'offline' : (st ? (st.online ? 'online' : 'offline') : 'online');
+    const items = p.error
+      ? `<div class="meta" style="padding:2px 8px">Offline / nicht erreichbar</div>`
+      : p.folders.length
+        ? p.folders.map(f => {
+            const active = p.id === exp.activePeerId && f.id === exp.activeFolderId;
+            return `<button class="tree-item ${active ? 'active' : ''}" data-tree-peer="${esc(p.id)}" data-tree-folder="${esc(f.id)}">📁 ${esc(f.label)}${f.allow_upload ? ' <span style="margin-left:auto;font-size:.7rem;color:var(--accent)">↑</span>' : ''}</button>`;
+          }).join('')
+        : `<div class="meta" style="padding:2px 8px">Keine Freigaben</div>`;
+    return `<div class="tree-peer"><span class="dot ${dotCls}"></span>${esc(p.name)}</div>${items}`;
+  }).join('');
+}
+
+async function navigateTo(peerId, folderId, folderLabel, allowUpload, relPath, pushHist) {
+  showInlineErr('expErr', '');
+  exp.activePeerId = peerId;
+  exp.activeFolderId = folderId;
+  exp.activeFolderLabel = folderLabel;
+  exp.allowUpload = allowUpload;
+  exp.relPath = relPath;
+  exp.selected.clear();
+  exp.lastClickIdx = -1;
+  if (pushHist) {
+    exp.history = exp.history.slice(0, exp.histIdx + 1);
+    exp.history.push({ peerId, folderId, folderLabel, allowUpload, relPath });
+    exp.histIdx = exp.history.length - 1;
+  }
+  $('expBackBtn').disabled = exp.histIdx <= 0;
+  $('expFwdBtn').disabled = exp.histIdx >= exp.history.length - 1;
+  $('expUpBtn').disabled = !relPath;
+  $('expUploadBtn').style.display = allowUpload ? '' : 'none';
+  renderTree();
+  renderBreadcrumbs();
+  $('expMain').innerHTML = '<div class="empty">Lade…</div>';
+  try {
+    const q = new URLSearchParams({ folder_id: folderId, rel_path: relPath });
+    const data = await api('/api/friends/' + encodeURIComponent(peerId) + '/entries?' + q.toString());
+    exp.entries = data.entries || [];
+    renderEntries();
+  } catch (e) {
+    showInlineErr('expErr', e.message);
+    $('expMain').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+function renderBreadcrumbs() {
+  const peer = exp.peers.find(p => p.id === exp.activePeerId);
+  const parts = exp.relPath ? exp.relPath.split('/').filter(Boolean) : [];
+  let html = `<span class="crumb" data-crumb="">${esc(peer ? peer.name : '')} › ${esc(exp.activeFolderLabel)}</span>`;
+  let acc = '';
+  for (const seg of parts) {
+    acc = acc ? acc + '/' + seg : seg;
+    html += `<span class="crumb-sep">›</span><span class="crumb" data-crumb="${esc(acc)}">${esc(seg)}</span>`;
+  }
+  $('expBreadcrumbs').innerHTML = html;
+}
+
+function filteredSortedEntries() {
+  const q = exp.search.trim().toLowerCase();
+  const list = exp.entries.filter(e => !q || e.name.toLowerCase().includes(q));
+  const dirMul = exp.sortAsc ? 1 : -1;
+  list.sort((a, b) => {
+    if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
+    let c = 0;
+    if (exp.sortBy === 'name') c = a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    else if (exp.sortBy === 'size') c = a.size - b.size;
+    else if (exp.sortBy === 'modified') c = a.modified_unix - b.modified_unix;
+    else if (exp.sortBy === 'type') c = fileTypeLabel(a).localeCompare(fileTypeLabel(b));
+    return c * dirMul;
+  });
+  return list;
+}
+
+function renderEntries() {
+  const list = filteredSortedEntries();
+  $('expStatus').textContent = `${list.length} Elemente` + (exp.selected.size ? ` · ${exp.selected.size} ausgewählt` : '');
+  const main = $('expMain');
+  if (!list.length) {
+    main.innerHTML = '<div class="empty">Ordner ist leer (oder kein Treffer für die Suche).</div>';
+    return;
+  }
+  if (exp.view === 'tiles') {
+    main.innerHTML = `<div class="tiles-grid">${list.map((e, i) => `
+      <div class="tile ${exp.selected.has(e.rel_path) ? 'selected' : ''}" data-row-idx="${i}" data-rel="${esc(e.rel_path)}">
+        <div class="tile-ico">${fileIcon(e)}</div>
+        <div class="tile-name">${esc(e.name)}</div>
+      </div>`).join('')}</div>`;
+  } else {
+    const arrow = col => exp.sortBy === col ? (exp.sortAsc ? ' ▲' : ' ▼') : '';
+    main.innerHTML = `<table class="exp-table">
+      <thead><tr>
+        <th data-sort="name">Name${arrow('name')}</th>
+        <th data-sort="modified" style="width:150px">Geändert${arrow('modified')}</th>
+        <th data-sort="type" style="width:110px">Typ${arrow('type')}</th>
+        <th data-sort="size" style="width:100px">Größe${arrow('size')}</th>
+      </tr></thead>
+      <tbody>${list.map((e, i) => `
+        <tr class="${exp.selected.has(e.rel_path) ? 'selected' : ''}" data-row-idx="${i}" data-rel="${esc(e.rel_path)}">
+          <td>${fileIcon(e)} ${esc(e.name)}</td>
+          <td class="meta">${fmtDate(e.modified_unix)}</td>
+          <td class="meta">${esc(fileTypeLabel(e))}</td>
+          <td class="meta">${e.is_dir ? '' : fmtBytes(e.size)}</td>
+        </tr>`).join('')}
+      </tbody></table>`;
+  }
+}
+
+function getSelectedEntries() {
+  return exp.entries.filter(e => exp.selected.has(e.rel_path));
+}
+
+async function openPreview(entry) {
+  exp.previewTarget = entry;
+  $('previewTitle').textContent = entry.name;
+  $('previewMeta').textContent = `${fmtBytes(entry.size)} · Lade Vorschau…`;
+  $('previewBody').innerHTML = '<div class="empty">Lade…</div>';
+  previewDlg.showModal();
+  const q = new URLSearchParams({ folder_id: exp.activeFolderId, rel_path: entry.rel_path });
+  const url = '/api/friends/' + encodeURIComponent(exp.activePeerId) + '/preview?' + q.toString();
+  const ext = (entry.name.split('.').pop() || '').toLowerCase();
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || ('HTTP ' + res.status));
+    }
+    const truncated = res.headers.get('x-truncated') === 'true';
+    $('previewMeta').textContent = fmtBytes(entry.size) + (truncated ? ' · Gekürzte Vorschau (zum vollständigen Ansehen herunterladen)' : '');
+    if (['png','jpg','jpeg','gif','webp','svg'].includes(ext)) {
+      const blob = await res.blob();
+      $('previewBody').innerHTML = `<img src="${URL.createObjectURL(blob)}" alt="${esc(entry.name)}">`;
+    } else if (['mp4','webm','m4v'].includes(ext)) {
+      const blob = await res.blob();
+      $('previewBody').innerHTML = `<video src="${URL.createObjectURL(blob)}" controls></video>`;
+    } else if (['mp3','wav','ogg'].includes(ext)) {
+      const blob = await res.blob();
+      $('previewBody').innerHTML = `<audio src="${URL.createObjectURL(blob)}" controls style="width:100%"></audio>`;
+    } else if (['txt','md','log','csv','json','toml','yaml','yml','rs','js','ts','css','html','ini','cfg'].includes(ext)) {
+      const txt = await res.text();
+      $('previewBody').innerHTML = `<pre>${esc(txt)}</pre>`;
+    } else {
+      $('previewBody').innerHTML = '<div class="empty">Keine Live-Vorschau für diesen Dateityp verfügbar. Klicke unten auf „Jetzt herunterladen“.</div>';
+    }
+  } catch (e) {
+    $('previewMeta').textContent = 'Vorschau fehlgeschlagen';
+    $('previewBody').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+async function downloadEntries(items) {
+  if (!items.length) return toast('Bitte wähle mindestens eine Datei oder einen Ordner aus.', true);
+  let dest = $('dlDest').value.trim();
+  if (!dest) {
+    const btn = $('btnPickDest');
+    await pickFolderInto('dlDest', btn);
+    dest = $('dlDest').value.trim();
+    if (!dest) return;
   }
   try {
     await api('/api/download', {
       method: 'POST',
-      body: JSON.stringify({ friend_id: browse.friendId, folder_id: browse.folderId, items, dest_dir: dest }),
+      body: JSON.stringify({
+        friend_id: exp.activePeerId,
+        folder_id: exp.activeFolderId,
+        items: items.map(e => ({ rel_path: e.rel_path, is_dir: e.is_dir })),
+        dest_dir: dest,
+      }),
     });
-    toast('Download gestartet — Upload beim Freund läuft jetzt.');
-    await refresh();
-  } catch (e) { toast(e.message, true); }
+    toast('Download gestartet (mit Resume & SHA-256-Prüfung).');
+  } catch (e) { showInlineErr('expErr', e.message); }
 }
 
-async function uploadToFriend() {
+async function uploadViaPicker() {
+  const btn = $('expUploadBtn');
+  btn.disabled = true;
+  toast('Wähle eine Datei im Windows-Dialog.');
   try {
     const picked = await api('/api/pick-file', { method: 'POST' });
     if (!picked.path) return;
     await api('/api/upload', {
       method: 'POST',
       body: JSON.stringify({
-        friend_id: browse.friendId,
-        folder_id: browse.folderId,
+        friend_id: exp.activePeerId,
+        folder_id: exp.activeFolderId,
         local_file: picked.path,
-        remote_dir: browse.relPath,
+        remote_dir: exp.relPath,
       }),
     });
     toast('Upload gestartet.');
-    await refresh();
-  } catch (e) { toast(e.message, true); }
+    setTimeout(() => navigateTo(exp.activePeerId, exp.activeFolderId, exp.activeFolderLabel, exp.allowUpload, exp.relPath, false), 800);
+  } catch (e) {
+    showInlineErr('expErr', e.message);
+  } finally {
+    btn.disabled = false;
+  }
 }
 
-async function cancelTx(id) {
-  try {
-    await api('/api/transfers/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
-    await refresh();
-  } catch (e) { toast(e.message, true); }
+async function uploadDroppedFiles(fileList) {
+  if (!exp.allowUpload) return toast('Dieser Ordner ist schreibgeschützt (kein Upload erlaubt).', true);
+  for (const file of fileList) {
+    try {
+      const q = new URLSearchParams({
+        friend_id: exp.activePeerId,
+        folder_id: exp.activeFolderId,
+        remote_dir: exp.relPath,
+        file_name: file.name,
+      });
+      const res = await fetch('/api/upload-raw?' + q.toString(), { method: 'POST', body: file });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      toast('Hochgeladen: ' + file.name);
+    } catch (e) {
+      toast('Upload fehlgeschlagen (' + file.name + '): ' + e.message, true);
+    }
+  }
+  await navigateTo(exp.activePeerId, exp.activeFolderId, exp.activeFolderLabel, exp.allowUpload, exp.relPath, false);
 }
+
+// --- Global Event Delegation (no inline onclick strings!) ---
+document.addEventListener('click', async ev => {
+  if (!ev.target.closest('#ctxMenu')) ctxMenu.style.display = 'none';
+  const btn = ev.target.closest('[data-action]');
+  if (btn) {
+    const a = btn.dataset.action;
+    const id = btn.dataset.id;
+    if (a === 'close-dlg') $(btn.dataset.dlg).close();
+    else if (a === 'copy-id') copyText(appState.device_id, 'Geräte-ID kopiert.');
+    else if (a === 'copy-invite') copyText(appState.invite_code, 'Einladungs-Code kopiert (1 Klick für Freunde!).');
+    else if (a === 'rename-device') {
+      const name = prompt('Neuer Gerätename:', appState.device_name);
+      if (!name) return;
+      try { await api('/api/device', { method: 'PUT', body: JSON.stringify({ device_name: name }) }); }
+      catch (e) { toast(e.message, true); }
+    }
+    else if (a === 'new-folder') openFolderDialog(null);
+    else if (a === 'edit-folder') openFolderDialog(id);
+    else if (a === 'save-folder') saveFolder();
+    else if (a === 'del-folder') {
+      if (!confirm('Ordnerfreigabe entfernen? (Lokale Dateien bleiben erhalten.)')) return;
+      try { await api('/api/folders/' + encodeURIComponent(id), { method: 'DELETE' }); }
+      catch (e) { toast(e.message, true); }
+    }
+    else if (a === 'new-friend') openFriendDialog();
+    else if (a === 'save-friend') saveFriend();
+    else if (a === 'del-friend') {
+      if (!confirm('Freund wirklich entfernen?')) return;
+      try { await api('/api/friends/' + encodeURIComponent(id), { method: 'DELETE' }); }
+      catch (e) { toast(e.message, true); }
+    }
+    else if (a === 'check-friend') {
+      toast('Prüfe Verbindung…');
+      try {
+        const res = await api('/api/friends/' + encodeURIComponent(id) + '/status');
+        toast(res.online ? ('Online: ' + res.device_name) : ('Offline: ' + (res.error || 'nicht erreichbar')), !res.online);
+      } catch (e) { toast(e.message, true); }
+    }
+    else if (a === 'browse-friend') {
+      const fr = appState.friends.find(x => x.device_id === id);
+      if (fr) openExplorerForPeers('Explorer – ' + fr.name, [{ id: fr.device_id, name: fr.name }]);
+    }
+    else if (a === 'new-group') openGroupDialog(null);
+    else if (a === 'edit-group') openGroupDialog(id);
+    else if (a === 'save-group') saveGroup();
+    else if (a === 'del-group') {
+      if (!confirm('Gruppe wirklich löschen?')) return;
+      try { await api('/api/groups/' + encodeURIComponent(id), { method: 'DELETE' }); }
+      catch (e) { toast(e.message, true); }
+    }
+    else if (a === 'join-group') { showInlineErr('joinGroupErr', ''); $('joinGroupCode').value = ''; joinGroupDlg.showModal(); }
+    else if (a === 'confirm-join-group') confirmJoinGroup();
+    else if (a === 'copy-group-invite') {
+      try {
+        const res = await api('/api/groups/' + encodeURIComponent(id) + '/invite');
+        copyText(res.code, 'Gruppen-Code kopiert.');
+      } catch (e) { toast(e.message, true); }
+    }
+    else if (a === 'browse-group') {
+      const g = appState.groups.find(x => x.id === id);
+      if (!g) return;
+      const peers = (g.members || []).map(mid => {
+        const fr = appState.friends.find(x => x.device_id === mid);
+        return { id: mid, name: fr ? fr.name : mid.slice(0, 10) };
+      });
+      if (!peers.length) return toast('Diese Gruppe hat noch keine anderen Mitglieder.', true);
+      openExplorerForPeers('Gruppen-Explorer – ' + g.name, peers);
+    }
+    else if (a === 'cancel-tx') {
+      try { await api('/api/transfers/' + encodeURIComponent(id) + '/cancel', { method: 'POST' }); }
+      catch (e) { toast(e.message, true); }
+    }
+    else if (a === 'pick-folder-input') pickFolderInto(btn.dataset.target, btn);
+    return;
+  }
+
+  // Explorer sidebar tree click
+  const treeBtn = ev.target.closest('[data-tree-folder]');
+  if (treeBtn) {
+    const pid = treeBtn.dataset.treePeer;
+    const fid = treeBtn.dataset.treeFolder;
+    const p = exp.peers.find(x => x.id === pid);
+    const f = p && p.folders.find(x => x.id === fid);
+    if (f) navigateTo(pid, fid, f.label, !!f.allow_upload, '', true);
+    return;
+  }
+
+  // Explorer breadcrumb click
+  const crumb = ev.target.closest('[data-crumb]');
+  if (crumb) {
+    navigateTo(exp.activePeerId, exp.activeFolderId, exp.activeFolderLabel, exp.allowUpload, crumb.dataset.crumb, true);
+    return;
+  }
+
+  // Explorer sort header click
+  const sortTh = ev.target.closest('th[data-sort]');
+  if (sortTh) {
+    const col = sortTh.dataset.sort;
+    if (exp.sortBy === col) exp.sortAsc = !exp.sortAsc;
+    else { exp.sortBy = col; exp.sortAsc = true; }
+    renderEntries();
+    return;
+  }
+
+  // Explorer row / tile click selection
+  const row = ev.target.closest('[data-row-idx]');
+  if (row) {
+    const list = filteredSortedEntries();
+    const idx = Number(row.dataset.rowIdx);
+    const entry = list[idx];
+    if (!entry) return;
+    if (ev.shiftKey && exp.lastClickIdx >= 0) {
+      const [s, e] = [Math.min(exp.lastClickIdx, idx), Math.max(exp.lastClickIdx, idx)];
+      if (!ev.ctrlKey && !ev.metaKey) exp.selected.clear();
+      for (let i = s; i <= e; i++) exp.selected.add(list[i].rel_path);
+    } else if (ev.ctrlKey || ev.metaKey) {
+      if (exp.selected.has(entry.rel_path)) exp.selected.delete(entry.rel_path);
+      else exp.selected.add(entry.rel_path);
+      exp.lastClickIdx = idx;
+    } else {
+      exp.selected.clear();
+      exp.selected.add(entry.rel_path);
+      exp.lastClickIdx = idx;
+    }
+    renderEntries();
+    return;
+  }
+});
+
+// Double-click in Explorer: open folder or preview file
+$('expMain').addEventListener('dblclick', ev => {
+  const row = ev.target.closest('[data-row-idx]');
+  if (!row) return;
+  const entry = filteredSortedEntries()[Number(row.dataset.rowIdx)];
+  if (!entry) return;
+  if (entry.is_dir) {
+    navigateTo(exp.activePeerId, exp.activeFolderId, exp.activeFolderLabel, exp.allowUpload, entry.rel_path, true);
+  } else {
+    openPreview(entry);
+  }
+});
+
+// Right-click context menu in Explorer
+$('expMain').addEventListener('contextmenu', ev => {
+  ev.preventDefault();
+  const row = ev.target.closest('[data-row-idx]');
+  const items = [];
+  if (row) {
+    const entry = filteredSortedEntries()[Number(row.dataset.rowIdx)];
+    if (entry && !exp.selected.has(entry.rel_path)) {
+      exp.selected.clear();
+      exp.selected.add(entry.rel_path);
+      renderEntries();
+    }
+    if (entry && !entry.is_dir) items.push({ label: '👁 Vorschau', fn: () => openPreview(entry) });
+    items.push({ label: '↓ Herunterladen', fn: () => downloadEntries(getSelectedEntries()) });
+    if (entry) items.push({ label: '📋 Pfad kopieren', fn: () => copyText(entry.rel_path, 'Pfad kopiert.') });
+  }
+  if (exp.allowUpload) items.push({ label: '↑ Datei hier hochladen…', fn: () => uploadViaPicker() });
+  if (!items.length) return;
+  ctxMenu.innerHTML = items.map((it, i) => `<button data-ctx="${i}">${esc(it.label)}</button>`).join('');
+  ctxMenu.querySelectorAll('button').forEach((b, i) => b.onclick = () => { ctxMenu.style.display = 'none'; items[i].fn(); });
+  ctxMenu.style.left = Math.min(ev.clientX, window.innerWidth - 190) + 'px';
+  ctxMenu.style.top = Math.min(ev.clientY, window.innerHeight - 160) + 'px';
+  ctxMenu.style.display = 'block';
+});
+
+// Keyboard shortcuts in Explorer
+$('expMain').addEventListener('keydown', ev => {
+  if (ev.key === 'Backspace') {
+    ev.preventDefault();
+    if (!exp.relPath) return;
+    const parts = exp.relPath.split('/').filter(Boolean);
+    parts.pop();
+    navigateTo(exp.activePeerId, exp.activeFolderId, exp.activeFolderLabel, exp.allowUpload, parts.join('/'), true);
+  } else if (ev.key === 'a' && (ev.ctrlKey || ev.metaKey)) {
+    ev.preventDefault();
+    filteredSortedEntries().forEach(e => exp.selected.add(e.rel_path));
+    renderEntries();
+  } else if (ev.key === 'Enter') {
+    const sel = getSelectedEntries();
+    if (sel.length === 1) {
+      if (sel[0].is_dir) navigateTo(exp.activePeerId, exp.activeFolderId, exp.activeFolderLabel, exp.allowUpload, sel[0].rel_path, true);
+      else openPreview(sel[0]);
+    }
+  }
+});
+
+// Drag & Drop upload
+const expMain = $('expMain');
+expMain.addEventListener('dragover', ev => { ev.preventDefault(); if (exp.allowUpload) expMain.classList.add('drop-active'); });
+expMain.addEventListener('dragleave', () => expMain.classList.remove('drop-active'));
+expMain.addEventListener('drop', ev => {
+  ev.preventDefault();
+  expMain.classList.remove('drop-active');
+  if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+    uploadDroppedFiles(ev.dataTransfer.files);
+  }
+});
+
+// Toolbar controls
+$('expBackBtn').onclick = () => {
+  if (exp.histIdx <= 0) return;
+  exp.histIdx--;
+  const h = exp.history[exp.histIdx];
+  navigateTo(h.peerId, h.folderId, h.folderLabel, h.allowUpload, h.relPath, false);
+};
+$('expFwdBtn').onclick = () => {
+  if (exp.histIdx >= exp.history.length - 1) return;
+  exp.histIdx++;
+  const h = exp.history[exp.histIdx];
+  navigateTo(h.peerId, h.folderId, h.folderLabel, h.allowUpload, h.relPath, false);
+};
+$('expUpBtn').onclick = () => {
+  if (!exp.relPath) return;
+  const parts = exp.relPath.split('/').filter(Boolean);
+  parts.pop();
+  navigateTo(exp.activePeerId, exp.activeFolderId, exp.activeFolderLabel, exp.allowUpload, parts.join('/'), true);
+};
+$('expSearch').oninput = ev => { exp.search = ev.target.value; renderEntries(); };
+$('expViewDetails').onclick = () => {
+  exp.view = 'details';
+  $('expViewDetails').classList.add('active');
+  $('expViewTiles').classList.remove('active');
+  renderEntries();
+};
+$('expViewTiles').onclick = () => {
+  exp.view = 'tiles';
+  $('expViewTiles').classList.add('active');
+  $('expViewDetails').classList.remove('active');
+  renderEntries();
+};
+$('expUploadBtn').onclick = uploadViaPicker;
+$('btnDownloadSel').onclick = () => downloadEntries(getSelectedEntries());
+$('previewDownloadBtn').onclick = () => {
+  if (exp.previewTarget) { previewDlg.close(); downloadEntries([exp.previewTarget]); }
+};
+$('uploadLimitSel').onchange = async ev => {
+  try {
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ upload_limit_kbps: Number(ev.target.value) }) });
+    toast(Number(ev.target.value) ? ('Upload-Limit aktiv: ' + ev.target.options[ev.target.selectedIndex].text) : 'Upload-Limit deaktiviert.');
+  } catch (e) { toast(e.message, true); }
+};
 
 refresh();
-setInterval(refresh, 1000);
+connectEvents();
 </script>
 </body>
 </html>

@@ -4,6 +4,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const ALPN: &[u8] = b"maidsync/1";
 pub const MAX_FRAME_LEN: usize = 1024 * 1024; // 1 MiB
+pub const MAX_PREVIEW_BYTES: u64 = 20 * 1024 * 1024; // 20 MiB
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteFolderInfo {
@@ -35,6 +36,13 @@ pub enum Request {
     Download {
         folder_id: String,
         rel_path: String,
+        #[serde(default)]
+        offset: u64,
+    },
+    Preview {
+        folder_id: String,
+        rel_path: String,
+        max_bytes: u64,
     },
     Upload {
         folder_id: String,
@@ -46,13 +54,33 @@ pub enum Request {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
-    Pong { device_name: String },
-    Folders { folders: Vec<RemoteFolderInfo> },
-    Entries { entries: Vec<FileEntry> },
-    FileStream { size: u64 },
+    Pong {
+        device_name: String,
+    },
+    Folders {
+        folders: Vec<RemoteFolderInfo>,
+    },
+    Entries {
+        entries: Vec<FileEntry>,
+    },
+    FileStream {
+        size: u64,
+        #[serde(default)]
+        offset: u64,
+    },
+    TransferDone {
+        sha256: String,
+    },
+    PreviewData {
+        total_size: u64,
+        truncated: bool,
+        bytes_len: u64,
+    },
     Ready,
     Ok,
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 pub async fn write_frame<W, T>(writer: &mut W, value: &T) -> Result<()>
