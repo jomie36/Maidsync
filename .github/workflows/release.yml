@@ -2,12 +2,14 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0, defaults to v<Cargo.toml version>)"
+        description: "Release tag (e.g. v0.2.0, defaults to v<Cargo.toml version>)"
         required: false
         type: string
 
@@ -21,16 +23,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install stable Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Run tests
-        run: cargo test
-
-      - name: Build release binary
-        run: cargo build --release
-
-      - name: Determine version and tag
+      - name: Determine version and whether to release
         id: meta
         shell: pwsh
         run: |
@@ -43,10 +36,32 @@ jobs:
             $tag = "v$cargoVer"
           }
           $ver = $tag.TrimStart("v")
+          $shouldRelease = "true"
+          if ("${{ github.event_name }}" -eq "push" -and $env:GITHUB_REF_TYPE -eq "branch") {
+            $exists = git ls-remote --tags origin "refs/tags/$tag"
+            if ($exists) {
+              Write-Host "Tag $tag already exists on origin — skipping release build."
+              $shouldRelease = "false"
+            }
+          }
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "should_release=$shouldRelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Install stable Rust toolchain
+        if: steps.meta.outputs.should_release == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run tests
+        if: steps.meta.outputs.should_release == 'true'
+        run: cargo test
+
+      - name: Build release binary
+        if: steps.meta.outputs.should_release == 'true'
+        run: cargo build --release
 
       - name: Build Windows installer (Inno Setup)
+        if: steps.meta.outputs.should_release == 'true'
         shell: pwsh
         run: |
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
@@ -65,6 +80,7 @@ jobs:
           Copy-Item target\release\maidsync.exe dist\maidsync-windows-x64.exe
 
       - name: Publish GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
