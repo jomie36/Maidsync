@@ -200,6 +200,96 @@ async fn web_api_crud_and_validation() {
     let (st, _) = http_req(addr, "POST", "/api/upload", Some(&bad_up)).await;
     assert_eq!(st, 400);
 
+    // PUT /api/settings upload limit (Gaming Mode) + extended settings & validation
+    let valid_settings = json!({
+        "upload_limit_kbps": 5120,
+        "default_download_dir": share_dir.to_string_lossy(),
+        "monitor_interval_secs": 30,
+        "default_explorer_view": "tiles",
+        "theme": "arctic",
+        "notify_transfers": false
+    })
+    .to_string();
+    let (st, body) = http_req(addr, "PUT", "/api/settings", Some(&valid_settings)).await;
+    assert_eq!(st, 200);
+    let parsed_set: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(parsed_set["upload_limit_kbps"], 5120);
+    assert_eq!(parsed_set["monitor_interval_secs"], 30);
+    assert_eq!(parsed_set["default_explorer_view"], "tiles");
+    assert_eq!(parsed_set["theme"], "arctic");
+    assert_eq!(parsed_set["notify_transfers"], false);
+
+    let (st, _) = http_req(addr, "PUT", "/api/settings", Some(r#"{"theme":"neon"}"#)).await;
+    assert_eq!(st, 400);
+    let (st, _) = http_req(
+        addr,
+        "PUT",
+        "/api/settings",
+        Some(r#"{"default_explorer_view":"grid"}"#),
+    )
+    .await;
+    assert_eq!(st, 400);
+    let (st, _) = http_req(
+        addr,
+        "PUT",
+        "/api/settings",
+        Some(r#"{"monitor_interval_secs":1}"#),
+    )
+    .await;
+    assert_eq!(st, 400);
+    let bad_dl_dir = json!({ "default_download_dir": missing_dir }).to_string();
+    let (st, _) = http_req(addr, "PUT", "/api/settings", Some(&bad_dl_dir)).await;
+    assert_eq!(st, 400);
+
+    // Add friend via MS1: invite code
+    let invite_code = maidsync::config::encode_friend_invite(&other_id, "Max's PC");
+    let inv_body = json!({ "device_id": invite_code }).to_string();
+    let (st, body) = http_req(addr, "POST", "/api/friends", Some(&inv_body)).await;
+    assert_eq!(st, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["name"],
+        "Max's PC"
+    );
+
+    // Groups CRUD + invite + join
+    let grp_body = json!({ "name": "Squad", "members": [other_id] }).to_string();
+    let (st, body) = http_req(addr, "POST", "/api/groups", Some(&grp_body)).await;
+    assert_eq!(st, 200);
+    let grp_id = serde_json::from_str::<Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (st, body) = http_req(addr, "GET", &format!("/api/groups/{grp_id}/invite"), None).await;
+    assert_eq!(st, 200);
+    let gcode = serde_json::from_str::<Value>(&body).unwrap()["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(gcode.starts_with("MSG1:"));
+
+    let join_body = json!({ "code": gcode }).to_string();
+    let (st, _) = http_req(addr, "POST", "/api/groups/join", Some(&join_body)).await;
+    assert_eq!(st, 200);
+
+    let (st, _) = http_req(addr, "DELETE", &format!("/api/groups/{grp_id}"), None).await;
+    assert_eq!(st, 200);
+
+    // SSE endpoint returns text/event-stream with initial state event
+    let mut sse_stream = TcpStream::connect(addr).await.unwrap();
+    sse_stream
+        .write_all(b"GET /api/events HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut buf = vec![0u8; 2048];
+    let n = tokio::time::timeout(std::time::Duration::from_secs(2), sse_stream.read(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    let sse_text = String::from_utf8_lossy(&buf[..n]);
+    assert!(sse_text.contains("text/event-stream"));
+    assert!(sse_text.contains("event: state"));
+
     server.abort();
     other_ep.close().await;
     ep.close().await;

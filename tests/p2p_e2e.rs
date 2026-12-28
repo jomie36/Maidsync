@@ -1,9 +1,9 @@
 use iroh::endpoint::presets;
 use iroh::Endpoint;
-use maidsync::config::{new_id, Config, Friend, SharedFolder};
+use maidsync::config::{new_id, Config, Friend, Group, SharedFolder};
 use maidsync::p2p::{
     accept_loop, connect_addr, download_file_conn, download_folder_conn, list_entries_conn,
-    list_folders_conn, ping_conn, upload_file_conn,
+    list_folders_conn, ping_conn, preview_file_conn, upload_file_conn,
 };
 use maidsync::protocol::ALPN;
 use maidsync::state::AppState;
@@ -55,12 +55,14 @@ async fn p2p_auth_browse_ondemand_download_and_upload() {
             device_id: friend_id.clone(),
             name: "Friend-B".into(),
         }],
+        groups: Vec::new(),
         folders: vec![
             SharedFolder {
                 id: "ro".into(),
                 label: "ReadOnly".into(),
                 path: ro_dir.to_string_lossy().into_owned(),
                 shared_with: vec![friend_id.clone()],
+                shared_groups: Vec::new(),
                 allow_upload: false,
             },
             SharedFolder {
@@ -68,9 +70,12 @@ async fn p2p_auth_browse_ondemand_download_and_upload() {
                 label: "Writable".into(),
                 path: rw_dir.to_string_lossy().into_owned(),
                 shared_with: vec![friend_id.clone()],
+                shared_groups: Vec::new(),
                 allow_upload: true,
             },
         ],
+        upload_limit_kbps: 0,
+        ..Config::default()
     };
     let friend_cfg = Config {
         device_name: "Friend-B".into(),
@@ -78,7 +83,10 @@ async fn p2p_auth_browse_ondemand_download_and_upload() {
             device_id: host_id.clone(),
             name: "Host-A".into(),
         }],
+        groups: Vec::new(),
         folders: Vec::new(),
+        upload_limit_kbps: 0,
+        ..Config::default()
     };
 
     let host_state = Arc::new(AppState::new(ep_host.clone(), root.join("host.json"), host_cfg));
@@ -174,12 +182,14 @@ async fn p2p_isolation_traversal_recursive_folder_and_empty_file() {
             device_id: friend_id.clone(),
             name: "Friend-Sec".into(),
         }],
+        groups: Vec::new(),
         folders: vec![
             SharedFolder {
                 id: "shared".into(),
                 label: "Shared".into(),
                 path: shared_dir.to_string_lossy().into_owned(),
                 shared_with: vec![friend_id.clone()],
+                shared_groups: Vec::new(),
                 allow_upload: true,
             },
             SharedFolder {
@@ -187,9 +197,12 @@ async fn p2p_isolation_traversal_recursive_folder_and_empty_file() {
                 label: "Private".into(),
                 path: private_dir.to_string_lossy().into_owned(),
                 shared_with: Vec::new(),
+                shared_groups: Vec::new(),
                 allow_upload: true,
             },
         ],
+        upload_limit_kbps: 0,
+        ..Config::default()
     };
     let friend_cfg = Config {
         device_name: "Friend-Sec".into(),
@@ -197,7 +210,10 @@ async fn p2p_isolation_traversal_recursive_folder_and_empty_file() {
             device_id: host_id.clone(),
             name: "Host-Sec".into(),
         }],
+        groups: Vec::new(),
         folders: Vec::new(),
+        upload_limit_kbps: 0,
+        ..Config::default()
     };
 
     let host_state = Arc::new(AppState::new(ep_host.clone(), root.join("host.json"), host_cfg));
@@ -296,6 +312,101 @@ async fn p2p_isolation_traversal_recursive_folder_and_empty_file() {
         fs::read(shared_dir.join("nested").join("sub").join("nested_up.txt")).unwrap(),
         b"uploaded into subdir"
     );
+
+    accept_task.abort();
+    ep_friend.close().await;
+    ep_host.close().await;
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn p2p_group_share_resume_sha256_and_preview() {
+    let root = temp_dir("features");
+    let group_dir = root.join("group_share");
+    let dl_dir = root.join("dl");
+    fs::create_dir_all(&group_dir).unwrap();
+    fs::create_dir_all(&dl_dir).unwrap();
+
+    let payload: Vec<u8> = (0..(150 * 1024)).map(|i| ((i * 3) % 251) as u8).collect();
+    fs::write(group_dir.join("big.bin"), &payload).unwrap();
+
+    let ep_host = make_endpoint().await;
+    let ep_friend = make_endpoint().await;
+    let host_id = ep_host.id().to_string();
+    let friend_id = ep_friend.id().to_string();
+
+    let host_cfg = Config {
+        device_name: "Host-Grp".into(),
+        friends: vec![Friend {
+            device_id: friend_id.clone(),
+            name: "Friend-Grp".into(),
+        }],
+        groups: vec![Group {
+            id: "g-lan".into(),
+            name: "LAN".into(),
+            members: vec![friend_id.clone()],
+        }],
+        folders: vec![SharedFolder {
+            id: "gf".into(),
+            label: "LAN Files".into(),
+            path: group_dir.to_string_lossy().into_owned(),
+            shared_with: Vec::new(),
+            shared_groups: vec!["g-lan".into()],
+            allow_upload: false,
+        }],
+        upload_limit_kbps: 0,
+        ..Config::default()
+    };
+    let friend_cfg = Config {
+        device_name: "Friend-Grp".into(),
+        friends: vec![Friend {
+            device_id: host_id.clone(),
+            name: "Host-Grp".into(),
+        }],
+        groups: Vec::new(),
+        folders: Vec::new(),
+        upload_limit_kbps: 0,
+        ..Config::default()
+    };
+
+    let host_state = Arc::new(AppState::new(ep_host.clone(), root.join("host.json"), host_cfg));
+    let friend_state = Arc::new(AppState::new(
+        ep_friend.clone(),
+        root.join("friend.json"),
+        friend_cfg,
+    ));
+    let accept_task = tokio::spawn(accept_loop(host_state.clone()));
+    let conn = connect_addr(&ep_friend, ep_host.addr())
+        .await
+        .expect("connect");
+
+    // 1. Folder shared only via group is visible to group member.
+    let folders = list_folders_conn(&conn).await.unwrap();
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].id, "gf");
+
+    // 2. Preview returns capped bytes + truncated=true.
+    let (preview_bytes, total_size, truncated) = preview_file_conn(&conn, "gf", "big.bin", 1024)
+        .await
+        .expect("preview");
+    assert_eq!(preview_bytes.len(), 1024);
+    assert_eq!(total_size, payload.len() as u64);
+    assert!(truncated);
+    assert_eq!(&preview_bytes[..], &payload[..1024]);
+
+    // 3. Resume from pre-existing partial file and verify SHA-256 recorded.
+    let dest = dl_dir.join("big.bin");
+    let part = dl_dir.join("big.bin.maidsync.part");
+    fs::write(&part, &payload[..70_000]).unwrap();
+    download_file_conn(&friend_state, &conn, &host_id, "gf", "big.bin", &dest)
+        .await
+        .expect("resumed download");
+    assert_eq!(fs::read(&dest).unwrap(), payload);
+    assert!(!part.exists());
+
+    let txs = friend_state.list_transfers().await;
+    assert_eq!(txs[0].status, "done");
+    assert!(txs[0].sha256.as_ref().is_some_and(|s| s.len() == 64));
 
     accept_task.abort();
     ep_friend.close().await;
