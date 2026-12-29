@@ -247,16 +247,17 @@ async fn add_folder(
         return Err(bad_req("Ordnername darf nicht leer sein."));
     }
     let p = Path::new(&path_str);
-    if !p.is_dir() {
-        return Err(bad_req("Ordnerpfad existiert nicht oder ist kein Ordner."));
+    if !p.is_dir() && !p.is_file() {
+        return Err(bad_req("Pfad existiert nicht (weder Ordner noch Datei)."));
     }
+    let allow_upload = body.allow_upload && p.is_dir();
     let folder = SharedFolder {
         id: format!("fld-{}", new_id()),
         label,
         path: path_str,
         shared_with: body.shared_with,
         shared_groups: body.shared_groups,
-        allow_upload: body.allow_upload,
+        allow_upload,
     };
     let mut cfg = state.config.write().await;
     cfg.folders.push(folder.clone());
@@ -276,9 +277,11 @@ async fn update_folder(
     if label.is_empty() {
         return Err(bad_req("Ordnername darf nicht leer sein."));
     }
-    if !Path::new(&path_str).is_dir() {
-        return Err(bad_req("Ordnerpfad existiert nicht oder ist kein Ordner."));
+    let p = Path::new(&path_str);
+    if !p.is_dir() && !p.is_file() {
+        return Err(bad_req("Pfad existiert nicht (weder Ordner noch Datei)."));
     }
+    let allow_upload = body.allow_upload && p.is_dir();
     let mut cfg = state.config.write().await;
     let folder = cfg
         .folders
@@ -289,7 +292,7 @@ async fn update_folder(
     folder.path = path_str;
     folder.shared_with = body.shared_with;
     folder.shared_groups = body.shared_groups;
-    folder.allow_upload = body.allow_upload;
+    folder.allow_upload = allow_upload;
     let updated = folder.clone();
     save_config(&state.config_path, &cfg).map_err(internal_err)?;
     drop(cfg);

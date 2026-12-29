@@ -3,6 +3,9 @@ use iroh::SecretKey;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Friend {
@@ -287,7 +290,8 @@ pub fn new_id() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    format!("{nanos:x}")
+    let seq = ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{nanos:x}-{seq}")
 }
 
 #[cfg(test)]

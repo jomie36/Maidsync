@@ -693,10 +693,11 @@
   <input type="hidden" id="fldId">
   <label class="field">Bezeichnung</label>
   <input type="text" id="fldLabel" placeholder="z. B. Clips, Bilder, Projekt">
-  <label class="field">Lokaler Ordnerpfad</label>
+  <label class="field">Lokaler Pfad (Ordner oder Datei)</label>
   <div class="row">
-    <input type="text" id="fldPath" placeholder="C:\Pfad\zum\Ordner">
-    <button type="button" data-action="pick-folder-input" data-target="fldPath">Durchsuchen…</button>
+    <input type="text" id="fldPath" placeholder="C:\Pfad\zum\Ordner oder Datei">
+    <button type="button" data-action="pick-folder-input" data-target="fldPath">Ordner wählen…</button>
+    <button type="button" data-action="pick-file-input" data-target="fldPath">Datei wählen…</button>
   </div>
   <label class="field">Freigegeben für einzelne Freunde</label>
   <div class="checks" id="fldFriends"></div>
@@ -1182,7 +1183,29 @@ async function pickFolderInto(inputId, btn) {
   toast('Wähle einen Ordner im Windows-Dialog (ggf. Taskleiste prüfen).');
   try {
     const res = await api('/api/pick-folder', { method: 'POST' });
-    if (res.path) $(inputId).value = res.path;
+    if (res.path) {
+      $(inputId).value = res.path;
+      if (inputId === 'fldPath' && !$('fldLabel').value.trim()) {
+        $('fldLabel').value = res.path.split(/[\\/]/).filter(Boolean).pop() || '';
+      }
+    }
+  } catch (e) { toast(e.message, true); }
+  finally { btn.disabled = false; btn.textContent = old; }
+}
+
+async function pickFileInto(inputId, btn) {
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Dialog offen…';
+  toast('Wähle eine Datei im Windows-Dialog (ggf. Taskleiste prüfen).');
+  try {
+    const res = await api('/api/pick-file', { method: 'POST' });
+    if (res.path) {
+      $(inputId).value = res.path;
+      if (inputId === 'fldPath' && !$('fldLabel').value.trim()) {
+        $('fldLabel').value = res.path.split(/[\\/]/).filter(Boolean).pop() || '';
+      }
+    }
   } catch (e) { toast(e.message, true); }
   finally { btn.disabled = false; btn.textContent = old; }
 }
@@ -1608,6 +1631,7 @@ document.addEventListener('click', async ev => {
       try { await api('/api/transfers/' + encodeURIComponent(id) + '/cancel', { method: 'POST' }); } catch (e) { toast(e.message, true); }
     }
     else if (a === 'pick-folder-input') pickFolderInto(btn.dataset.target, btn);
+    else if (a === 'pick-file-input') pickFileInto(btn.dataset.target, btn);
     return;
   }
 
