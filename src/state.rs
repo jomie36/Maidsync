@@ -81,6 +81,16 @@ impl AppState {
         device_name: Option<String>,
         error: Option<String>,
     ) {
+        let is_friend = self
+            .config
+            .read()
+            .await
+            .friends
+            .iter()
+            .any(|f| f.device_id == peer_id);
+        if !is_friend {
+            return;
+        }
         let mut map = self.peer_statuses.write().await;
         map.insert(
             peer_id.to_string(),

@@ -413,3 +413,109 @@ async fn p2p_group_share_resume_sha256_and_preview() {
     ep_host.close().await;
     let _ = fs::remove_dir_all(root);
 }
+
+#[tokio::test]
+async fn commit_part_no_overwrite_refuses_existing_target() {
+    let root = temp_dir("no_overwrite");
+    let part = root.join("file.part");
+    let target = root.join("file.txt");
+    fs::write(&part, b"new data").unwrap();
+    fs::write(&target, b"existing data").unwrap();
+
+    let res = maidsync::p2p::commit_part_no_overwrite(&part, &target).await;
+    assert!(res.is_err(), "commit_part_no_overwrite must fail if target exists");
+    assert_eq!(fs::read(&target).unwrap(), b"existing data");
+
+    fs::remove_file(&target).unwrap();
+    maidsync::p2p::commit_part_no_overwrite(&part, &target)
+        .await
+        .expect("commit should succeed when target does not exist");
+    assert_eq!(fs::read(&target).unwrap(), b"new data");
+    assert!(!part.exists());
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn throttled_transfer_cancels_promptly() {
+    let root = temp_dir("cancel_throttle");
+    let shared_dir = root.join("shared");
+    let dl_dir = root.join("dl");
+    fs::create_dir_all(&shared_dir).unwrap();
+    fs::create_dir_all(&dl_dir).unwrap();
+
+    // 256 KiB at 1 KiB/s would take >250s if cancel didn't wake the throttle sleep.
+    let payload = vec![42u8; 256 * 1024];
+    fs::write(shared_dir.join("slow.bin"), &payload).unwrap();
+
+    let ep_host = make_endpoint().await;
+    let ep_friend = make_endpoint().await;
+    let host_id = ep_host.id().to_string();
+    let friend_id = ep_friend.id().to_string();
+
+    let host_cfg = Config {
+        device_name: "Host-Slow".into(),
+        friends: vec![Friend {
+            device_id: friend_id.clone(),
+            name: "Friend-Slow".into(),
+        }],
+        folders: vec![SharedFolder {
+            id: "slow".into(),
+            label: "Slow".into(),
+            path: shared_dir.to_string_lossy().into_owned(),
+            shared_with: vec![friend_id.clone()],
+            shared_groups: Vec::new(),
+            allow_upload: false,
+        }],
+        upload_limit_kbps: 1,
+        ..Config::default()
+    };
+    let friend_cfg = Config {
+        device_name: "Friend-Slow".into(),
+        friends: vec![Friend {
+            device_id: host_id.clone(),
+            name: "Host-Slow".into(),
+        }],
+        ..Config::default()
+    };
+
+    let host_state = Arc::new(AppState::new(ep_host.clone(), root.join("host.json"), host_cfg));
+    let friend_state = Arc::new(AppState::new(
+        ep_friend.clone(),
+        root.join("friend.json"),
+        friend_cfg,
+    ));
+    let accept_task = tokio::spawn(accept_loop(host_state.clone()));
+    let conn = connect_addr(&ep_friend, ep_host.addr())
+        .await
+        .expect("connect");
+
+    let dl_dest = dl_dir.join("slow.bin");
+    let fs_clone = friend_state.clone();
+    let dl_task = tokio::spawn(async move {
+        download_file_conn(&fs_clone, &conn, &host_id, "slow", "slow.bin", &dl_dest).await
+    });
+
+    // Wait briefly until host transfer starts, then cancel on host.
+    let mut cancelled = false;
+    for _ in 0..40 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let txs = host_state.list_transfers().await;
+        if let Some(tx) = txs.iter().find(|t| t.status == "active") {
+            cancelled = host_state.cancel_transfer(&tx.id).await;
+            break;
+        }
+    }
+    assert!(cancelled, "expected active upload transfer to cancel");
+
+    let res = tokio::time::timeout(std::time::Duration::from_secs(5), dl_task)
+        .await
+        .expect("download should abort promptly when host cancels")
+        .unwrap();
+    assert!(res.is_err());
+
+    accept_task.abort();
+    ep_friend.close().await;
+    ep_host.close().await;
+    let _ = fs::remove_dir_all(root);
+}

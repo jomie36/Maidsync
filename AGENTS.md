@@ -7,8 +7,8 @@ This file defines the mandatory rules and context for all AI coding assistants (
 **Maidsync** is a collaborative co-op P2P on-demand folder-sharing tool (Syncthing-style Device IDs and per-folder friend permissions, where files are transferred only when a friend selects and downloads them; optional upload permission per folder).
 
 - **Core daemon & networking:** Rust single binary (`iroh 1` QUIC P2P + Ed25519 Device ID + NAT traversal/relay via `presets::N0`).
-- **Local Web UI:** `axum 0.8` server on default port `8394` (with existing-instance check and automatic free-port fallback), serving embedded single-file `src/ui.html` (no Node/Vite build, no external CDNs).
-- **Native dialogs & packaging:** `rfd` OS file/folder picker; Windows installer via Inno Setup (`installer/maidsync.iss`), built automatically by `.github/workflows/release.yml` on tag `v*`.
+- **Native Windows GUI & Tray:** `eframe 0.31` / `egui` borderless native window with custom titlebar, 3 themes (Obsidian, Arctic, Warm), Windows system tray icon (`tray-icon` + Win32 `HWND` show/hide), and per-`data_dir` single-instance wake-up IPC.
+- **Native dialogs & packaging:** `rfd` OS file/folder picker; Windows installer via Inno Setup (`installer/maidsync.iss`), built automatically by `.github/workflows/release.yml` on merge/tag `v*`.
 
 ## 2. Co-op Git, PR, Release & Issue Rules (Mandatory)
 

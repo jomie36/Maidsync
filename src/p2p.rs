@@ -1,4 +1,4 @@
-use crate::config::{folder_allows_peer, resolve_safe_path, SharedFolder};
+use crate::config::{folder_allows_peer, new_id, resolve_safe_path, SharedFolder};
 use crate::protocol::{
     read_frame, write_frame, FileEntry, RemoteFolderInfo, Request, Response, ALPN,
     MAX_PREVIEW_BYTES,
@@ -519,7 +519,7 @@ async fn handle_receive_upload(
         tokio::fs::create_dir_all(parent).await?;
     }
 
-    let part_path = make_part_path(&target);
+    let part_path = make_unique_part_path(&target);
     let mut file = tokio::fs::File::create(&part_path).await?;
     write_frame(send, &Response::Ready).await?;
 
@@ -534,7 +534,7 @@ async fn handle_receive_upload(
     drop(file);
     match res {
         Ok(()) => {
-            if let Err(err) = tokio::fs::rename(&part_path, &target).await {
+            if let Err(err) = commit_part_no_overwrite(&part_path, &target).await {
                 let _ = tokio::fs::remove_file(&part_path).await;
                 state
                     .finish_transfer(&tx_id, "failed", Some(err.to_string()), None)
@@ -547,7 +547,7 @@ async fn handle_receive_upload(
                 )
                 .await;
                 let _ = send.finish();
-                return Err(err.into());
+                return Err(err);
             }
             let digest = hex::encode(hasher.finalize());
             state
@@ -610,6 +610,9 @@ async fn stream_file_to_writer(
     let mut sent: u64 = initial_sent;
     let started = Instant::now();
     let mut sent_this_run: u64 = 0;
+    let mut window_start = Instant::now();
+    let mut window_bytes: u64 = 0;
+    let mut last_limit: u64 = 0;
     let mut last_update = Instant::now();
 
     while sent < total {
@@ -633,13 +636,26 @@ async fn stream_file_to_writer(
         sent += n as u64;
         sent_this_run += n as u64;
 
-        // Upload bandwidth throttle (Gaming Mode).
+        // Upload bandwidth throttle (Gaming Mode) with rolling window & cancellable sleep.
         let limit_bps = state.upload_limit_bps().await;
+        if limit_bps != last_limit || window_start.elapsed() >= Duration::from_secs(1) {
+            last_limit = limit_bps;
+            window_start = Instant::now();
+            window_bytes = 0;
+        }
         if limit_bps > 0 {
-            let expected = Duration::from_secs_f64(sent_this_run as f64 / limit_bps as f64);
-            let elapsed = started.elapsed();
+            window_bytes += n as u64;
+            let expected = Duration::from_secs_f64(window_bytes as f64 / limit_bps as f64);
+            let elapsed = window_start.elapsed();
             if expected > elapsed {
-                tokio::time::sleep(expected - elapsed).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(expected - elapsed) => {}
+                    _ = cancel_rx.changed() => {
+                        if *cancel_rx.borrow() {
+                            return Err(TransferErr::Cancelled);
+                        }
+                    }
+                }
             }
         }
 
@@ -715,6 +731,28 @@ fn make_part_path(target: &Path) -> PathBuf {
     let mut os = target.as_os_str().to_os_string();
     os.push(".maidsync.part");
     PathBuf::from(os)
+}
+
+fn make_unique_part_path(target: &Path) -> PathBuf {
+    let mut os = target.as_os_str().to_os_string();
+    os.push(format!(".{}.maidsync.part", new_id()));
+    PathBuf::from(os)
+}
+
+/// Atomically moves `part` to `target` without ever overwriting an existing file.
+pub async fn commit_part_no_overwrite(part: &Path, target: &Path) -> Result<()> {
+    tokio::fs::hard_link(part, target).await.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            anyhow::anyhow!(
+                "target file already exists (overwrite disabled): {}",
+                target.display()
+            )
+        } else {
+            anyhow::Error::from(e)
+        }
+    })?;
+    let _ = tokio::fs::remove_file(part).await;
+    Ok(())
 }
 
 // --- Client API ---
@@ -865,6 +903,7 @@ pub async fn download_file_conn(
         let mut f = tokio::fs::OpenOptions::new()
             .create(true)
             .write(true)
+            .truncate(false)
             .append(false)
             .open(&part_path)
             .await?;
@@ -895,28 +934,50 @@ pub async fn download_file_conn(
         Ok(()) => {
             let local_sha = hex::encode(hasher.finalize());
             let verified_sha = match read_frame::<_, Response>(&mut recv).await {
-                Ok(Response::TransferDone { sha256 }) => {
-                    if sha256 != local_sha {
-                        let _ = tokio::fs::remove_file(&part_path).await;
-                        let msg = "SHA-256-Prüfsumme stimmt nicht überein (Datei verworfen)".to_string();
-                        state
-                            .finish_transfer(&tx_id, "failed", Some(msg.clone()), None)
-                            .await;
-                        bail!("{msg}");
-                    }
-                    Some(local_sha)
+                Ok(Response::TransferDone { sha256 }) if sha256 == local_sha => local_sha,
+                Ok(Response::TransferDone { .. }) => {
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                    let msg =
+                        "SHA-256-Prüfsumme stimmt nicht überein (Datei verworfen)".to_string();
+                    state
+                        .finish_transfer(&tx_id, "failed", Some(msg.clone()), None)
+                        .await;
+                    bail!("{msg}");
                 }
-                _ => Some(local_sha),
+                Ok(Response::Error { message }) => {
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                    let msg = format!("Transfer-Abschluss fehlgeschlagen: {message}");
+                    state
+                        .finish_transfer(&tx_id, "failed", Some(msg.clone()), None)
+                        .await;
+                    bail!("{msg}");
+                }
+                Ok(other) => {
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                    let msg = format!("Unerwartete Abschlussantwort ohne SHA-256: {other:?}");
+                    state
+                        .finish_transfer(&tx_id, "failed", Some(msg.clone()), None)
+                        .await;
+                    bail!("{msg}");
+                }
+                Err(err) => {
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                    let msg = format!("SHA-256-Bestätigung fehlgeschlagen: {err}");
+                    state
+                        .finish_transfer(&tx_id, "failed", Some(msg.clone()), None)
+                        .await;
+                    bail!("{msg}");
+                }
             };
-            if let Err(err) = tokio::fs::rename(&part_path, dest_file).await {
+            if let Err(err) = commit_part_no_overwrite(&part_path, dest_file).await {
                 let _ = tokio::fs::remove_file(&part_path).await;
                 state
                     .finish_transfer(&tx_id, "failed", Some(err.to_string()), None)
                     .await;
-                return Err(err.into());
+                return Err(err);
             }
             state
-                .finish_transfer(&tx_id, "done", None, verified_sha)
+                .finish_transfer(&tx_id, "done", None, Some(verified_sha))
                 .await;
             Ok(())
         }

@@ -4,22 +4,23 @@
 )]
 
 use anyhow::{bail, Context, Result};
+use eframe::egui;
 use iroh::endpoint::presets;
 use iroh::Endpoint;
-use maidsync::config::{load_config, load_or_create_secret_key};
+use maidsync::config::{load_config, load_or_create_secret_key, new_id, write_atomic};
+use maidsync::gui::{MaidsyncApp, UiSnapshot};
 use maidsync::p2p::{accept_loop, peer_monitor_loop};
 use maidsync::protocol::ALPN;
 use maidsync::state::{now_unix, AppState};
-use maidsync::{tray, web};
+use maidsync::tray::{self, TrayCommand};
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-
-const DEFAULT_PORT: u16 = 8394;
 
 fn default_data_dir() -> PathBuf {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
@@ -31,90 +32,102 @@ fn default_data_dir() -> PathBuf {
     }
 }
 
-fn parse_args() -> Result<(Option<SocketAddr>, PathBuf, bool, bool)> {
-    let mut listen: Option<SocketAddr> = None;
+fn parse_args() -> Result<(PathBuf, bool, bool)> {
     let mut data_dir = default_data_dir();
-    let mut no_browser = false;
+    let mut start_minimized = false;
     let mut no_tray = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--listen" => {
-                let val = args.next().context("missing value for --listen")?;
-                listen = Some(val.parse().context("invalid --listen socket address")?);
-            }
             "--data-dir" => {
                 let val = args.next().context("missing value for --data-dir")?;
                 data_dir = PathBuf::from(val);
             }
-            "--no-browser" => no_browser = true,
+            // --no-browser kept as backwards-compatible alias for existing autostart entries.
+            "--minimized" | "--no-browser" => start_minimized = true,
             "--no-tray" => no_tray = true,
             "--help" | "-h" => {
-                println!(
-                    "Usage: maidsync [--listen 127.0.0.1:{DEFAULT_PORT}] [--data-dir <path>] [--no-browser] [--no-tray]"
-                );
+                println!("Usage: maidsync [--data-dir <path>] [--minimized] [--no-tray]");
                 std::process::exit(0);
             }
             other => bail!("unknown argument: {other}"),
         }
     }
-    Ok((listen, data_dir, no_browser, no_tray))
+    Ok((data_dir, start_minimized, no_tray))
 }
 
-async fn is_maidsync_running(addr: SocketAddr) -> bool {
+fn instance_lock_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("instance.lock")
+}
+
+async fn try_wake_existing(data_dir: &Path) -> bool {
+    let lock_path = instance_lock_path(data_dir);
+    let Ok(raw) = std::fs::read_to_string(&lock_path) else {
+        return false;
+    };
+    let Some((port_str, token)) = raw.trim().split_once(':') else {
+        return false;
+    };
+    let Ok(port) = port_str.parse::<u16>() else {
+        return false;
+    };
+    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
     let Ok(Ok(mut stream)) =
-        tokio::time::timeout(Duration::from_secs(1), TcpStream::connect(addr)).await
+        tokio::time::timeout(Duration::from_millis(500), TcpStream::connect(addr)).await
     else {
         return false;
     };
-    let req = b"GET /api/state HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-    if stream.write_all(req).await.is_err() {
+    let msg = format!("SHOW {token}\n");
+    if stream.write_all(msg.as_bytes()).await.is_err() {
         return false;
     }
-    let mut buf = [0u8; 1024];
-    let n = tokio::time::timeout(Duration::from_secs(1), stream.read(&mut buf))
-        .await
-        .ok()
-        .and_then(|r| r.ok())
-        .unwrap_or(0);
-    String::from_utf8_lossy(&buf[..n]).contains("\"device_id\"")
+    let mut reader = BufReader::new(stream);
+    let mut resp = String::new();
+    matches!(
+        tokio::time::timeout(Duration::from_millis(500), reader.read_line(&mut resp)).await,
+        Ok(Ok(_)) if resp.trim() == "OK"
+    )
 }
 
-async fn bind_first_free(start_port: u16) -> Result<(TcpListener, SocketAddr)> {
-    let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    for port in start_port..=start_port.saturating_add(16) {
-        if let Ok(listener) = TcpListener::bind(SocketAddr::new(ip, port)).await {
-            let addr = listener.local_addr()?;
-            return Ok((listener, addr));
+async fn start_instance_ipc(
+    data_dir: &Path,
+    tray_tx: mpsc::Sender<TrayCommand>,
+    ctx_slot: Arc<Mutex<Option<egui::Context>>>,
+    hwnd_slot: Arc<AtomicIsize>,
+) -> Result<tokio::task::JoinHandle<()>> {
+    let listener = TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
+        .await
+        .context("failed to bind single-instance IPC listener")?;
+    let port = listener.local_addr()?.port();
+    let token = new_id();
+    std::fs::create_dir_all(data_dir)?;
+    let content = format!("{port}:{token}");
+    write_atomic(&instance_lock_path(data_dir), content.as_bytes())?;
+
+    let handle = tokio::spawn(async move {
+        let expected = format!("SHOW {token}");
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                break;
+            };
+            let (r, mut w) = stream.into_split();
+            let mut reader = BufReader::new(r);
+            let mut line = String::new();
+            if tokio::time::timeout(Duration::from_millis(500), reader.read_line(&mut line))
+                .await
+                .is_ok()
+                && line.trim() == expected
+            {
+                let _ = tray_tx.send(TrayCommand::Show);
+                tray::show_window(hwnd_slot.load(Ordering::SeqCst));
+                if let Some(ctx) = ctx_slot.lock().ok().and_then(|g| g.clone()) {
+                    ctx.request_repaint();
+                }
+                let _ = w.write_all(b"OK\n").await;
+            }
         }
-    }
-    let listener = TcpListener::bind(SocketAddr::new(ip, 0))
-        .await
-        .context("failed to bind web UI on any local port")?;
-    let addr = listener.local_addr()?;
-    Ok((listener, addr))
-}
-
-async fn bind_web_listener(explicit: Option<SocketAddr>) -> Result<(TcpListener, SocketAddr)> {
-    if let Some(addr) = explicit {
-        let listener = TcpListener::bind(addr)
-            .await
-            .with_context(|| format!("failed to bind web UI on {addr}"))?;
-        let actual = listener.local_addr()?;
-        return Ok((listener, actual));
-    }
-    bind_first_free(DEFAULT_PORT).await
-}
-
-fn open_browser(url: &str) {
-    #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start", "", url])
-        .spawn();
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    });
+    Ok(handle)
 }
 
 fn append_error_log(data_dir: &Path, msg: &str) -> PathBuf {
@@ -150,72 +163,119 @@ fn show_fatal_error(_msg: &str, _log_path: &Path) {
 #[cfg(not(target_os = "windows"))]
 fn show_fatal_error(_msg: &str, _log_path: &Path) {}
 
-async fn run(
-    explicit_listen: Option<SocketAddr>,
-    data_dir: PathBuf,
-    no_browser: bool,
-    no_tray: bool,
-) -> Result<()> {
-    let default_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_PORT);
-    if explicit_listen.is_none() && is_maidsync_running(default_addr).await {
-        let url = format!("http://{default_addr}");
-        println!("Maidsync läuft bereits unter {url}");
-        if !no_browser {
-            open_browser(&url);
-        }
+fn run_app(data_dir: PathBuf, start_minimized: bool, no_tray: bool) -> Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("failed to initialize tokio runtime")?;
+    let rt_handle = rt.handle().clone();
+
+    if rt.block_on(try_wake_existing(&data_dir)) {
         return Ok(());
     }
 
-    let (listener, listen_addr) = bind_web_listener(explicit_listen).await?;
+    let (tray_tx, tray_rx) = mpsc::channel::<TrayCommand>();
+    let ctx_slot: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
+    let hwnd_slot = Arc::new(AtomicIsize::new(0));
+    let really_quit = Arc::new(AtomicBool::new(false));
 
-    let secret_key = load_or_create_secret_key(&data_dir)?;
-    let config_path = data_dir.join("config.json");
-    let config = load_config(&config_path)?;
+    let (state, initial_snapshot, p2p_task, monitor_task, ipc_task) = rt.block_on(async {
+        let secret_key = load_or_create_secret_key(&data_dir)?;
+        let config_path = data_dir.join("config.json");
+        let config = load_config(&config_path)?;
 
-    let endpoint = Endpoint::builder(presets::N0)
-        .secret_key(secret_key)
-        .alpns(vec![ALPN.to_vec()])
-        .bind()
-        .await
-        .context("failed to bind iroh P2P endpoint")?;
+        let endpoint = Endpoint::builder(presets::N0)
+            .secret_key(secret_key)
+            .alpns(vec![ALPN.to_vec()])
+            .bind()
+            .await
+            .context("failed to bind iroh P2P endpoint")?;
 
-    let state = Arc::new(AppState::new(endpoint, config_path, config));
-    let p2p_task = tokio::spawn(accept_loop(state.clone()));
-    let monitor_task = tokio::spawn(peer_monitor_loop(state.clone()));
-
-    let url = format!("http://{listen_addr}");
-    println!("Maidsync gestartet");
-    println!("  Web-UI:    {url}");
-    println!("  Geräte-ID: {}", state.device_id);
-    println!("  Daten:     {}", data_dir.display());
-    if !no_browser {
-        open_browser(&url);
-    }
-
-    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
-    if !no_tray {
-        tray::spawn_tray(url, shutdown_tx);
-    }
-
-    axum::serve(listener, web::router(state.clone()))
-        .with_graceful_shutdown(async move {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = shutdown_rx.changed() => {}
-            }
-        })
+        let state = Arc::new(AppState::new(endpoint, config_path, config));
+        let p2p_task = tokio::spawn(accept_loop(state.clone()));
+        let monitor_task = tokio::spawn(peer_monitor_loop(state.clone()));
+        let ipc_task = start_instance_ipc(
+            &data_dir,
+            tray_tx.clone(),
+            ctx_slot.clone(),
+            hwnd_slot.clone(),
+        )
         .await?;
+        let snapshot = UiSnapshot::from_state(&state).await;
+        Ok::<_, anyhow::Error>((state, snapshot, p2p_task, monitor_task, ipc_task))
+    })?;
 
+    if !no_tray {
+        let tray_tx_cb = tray_tx.clone();
+        let ctx_slot_cb = ctx_slot.clone();
+        let hwnd_cb = hwnd_slot.clone();
+        let quit_cb = really_quit.clone();
+        tray::spawn_tray(move |cmd| {
+            let _ = tray_tx_cb.send(cmd);
+            let hwnd = hwnd_cb.load(Ordering::SeqCst);
+            match cmd {
+                TrayCommand::Show | TrayCommand::ToggleOrShow => {
+                    tray::show_window(hwnd);
+                }
+                TrayCommand::Quit => {
+                    quit_cb.store(true, Ordering::SeqCst);
+                    tray::close_window_for_quit(hwnd);
+                }
+            }
+            if let Some(ctx) = ctx_slot_cb.lock().ok().and_then(|g| g.clone()) {
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    let icon = Arc::new(egui::IconData {
+        rgba: tray::make_icon_rgba(),
+        width: 32,
+        height: 32,
+    });
+
+    let native_options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Maidsync")
+            .with_decorations(false)
+            .with_resizable(true)
+            .with_inner_size([1120.0, 720.0])
+            .with_min_inner_size([820.0, 520.0])
+            .with_icon(icon)
+            .with_visible(!start_minimized),
+        ..Default::default()
+    };
+
+    let state_ui = state.clone();
+    let gui_res = eframe::run_native(
+        "Maidsync",
+        native_options,
+        Box::new(move |cc| {
+            Ok(Box::new(MaidsyncApp::new(
+                cc,
+                state_ui,
+                rt_handle,
+                initial_snapshot,
+                tray_rx,
+                ctx_slot,
+                hwnd_slot,
+                really_quit,
+            )))
+        }),
+    );
+
+    ipc_task.abort();
     monitor_task.abort();
     p2p_task.abort();
-    state.endpoint.close().await;
-    Ok(())
+    rt.block_on(state.endpoint.close());
+    let _ = std::fs::remove_file(instance_lock_path(&data_dir));
+
+    gui_res.map_err(|e| anyhow::anyhow!("GUI error: {e}"))
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
     let fallback_dir = default_data_dir();
-    let (explicit_listen, data_dir, no_browser, no_tray) = match parse_args() {
+    let (data_dir, start_minimized, no_tray) = match parse_args() {
         Ok(parsed) => parsed,
         Err(err) => {
             let msg = format!("{err:#}");
@@ -231,21 +291,17 @@ async fn main() {
         let msg = format!("PANIC: {info}");
         let log_path = append_error_log(&panic_dir, &msg);
         eprintln!("Schwerer Fehler: {info}\nLog: {}", log_path.display());
-        if !no_browser {
-            show_fatal_error(&msg, &log_path);
-        }
+        show_fatal_error(&msg, &log_path);
     }));
 
-    if let Err(err) = run(explicit_listen, data_dir.clone(), no_browser, no_tray).await {
+    if let Err(err) = run_app(data_dir.clone(), start_minimized, no_tray) {
         let msg = format!("{err:#}");
         let log_path = append_error_log(&data_dir, &msg);
         eprintln!(
             "Fehler beim Starten von Maidsync:\n{msg}\n\nLog: {}",
             log_path.display()
         );
-        if !no_browser {
-            show_fatal_error(&msg, &log_path);
-        }
+        show_fatal_error(&msg, &log_path);
         std::process::exit(1);
     }
 }
@@ -254,20 +310,9 @@ async fn main() {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn bind_first_free_skips_occupied_port() {
-        let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let busy_port = occupied.local_addr().unwrap().port();
-        let (_fallback, fallback_addr) = bind_first_free(busy_port).await.unwrap();
-        assert_ne!(fallback_addr.port(), busy_port);
-    }
-
     #[test]
     fn append_error_log_writes_message() {
-        let dir = std::env::temp_dir().join(format!(
-            "maidsync_log_test_{}",
-            maidsync::config::new_id()
-        ));
+        let dir = std::env::temp_dir().join(format!("maidsync_log_test_{}", new_id()));
         let log_path = append_error_log(&dir, "boom test error");
         let content = std::fs::read_to_string(&log_path).unwrap();
         assert!(content.contains("boom test error"));
