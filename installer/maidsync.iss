@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.3.0"
 #endif
 
 [Setup]
@@ -37,7 +37,7 @@ Name: "{group}\Maidsync deinstallieren"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Maidsync"; Filename: "{app}\maidsync.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Maidsync"; ValueData: """{app}\maidsync.exe"" --no-browser"; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Maidsync"; ValueData: """{app}\maidsync.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 Filename: "{app}\maidsync.exe"; Description: "Maidsync jetzt starten"; Flags: nowait postinstall skipifsilent

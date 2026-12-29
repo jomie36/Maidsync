@@ -1,17 +1,30 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayCommand {
+    ToggleOrShow,
+    Show,
+    Quit,
+}
+
 #[cfg(target_os = "windows")]
-pub fn spawn_tray(url: String, shutdown_tx: tokio::sync::watch::Sender<bool>) {
+pub fn spawn_tray<F>(on_command: F)
+where
+    F: Fn(TrayCommand) + Send + Sync + 'static,
+{
+    use std::sync::Arc;
+    let on_command = Arc::new(on_command);
+
     std::thread::spawn(move || {
         use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
         use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
+            DispatchMessageW, GetMessageW, PostQuitMessage, TranslateMessage, MSG,
         };
 
         let Ok(icon) = Icon::from_rgba(make_icon_rgba(), 32, 32) else {
             return;
         };
         let menu = Menu::new();
-        let open_item = MenuItem::new("Web-UI öffnen", true, None);
+        let open_item = MenuItem::new("Maidsync öffnen", true, None);
         let sep = PredefinedMenuItem::separator();
         let quit_item = MenuItem::new("Beenden", true, None);
         let _ = menu.append(&open_item);
@@ -20,6 +33,7 @@ pub fn spawn_tray(url: String, shutdown_tx: tokio::sync::watch::Sender<bool>) {
 
         let Ok(_tray) = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
             .with_tooltip("Maidsync – P2P Ordnerfreigabe")
             .with_icon(icon)
             .build()
@@ -30,53 +44,107 @@ pub fn spawn_tray(url: String, shutdown_tx: tokio::sync::watch::Sender<bool>) {
         let open_id = open_item.id().clone();
         let quit_id = quit_item.id().clone();
 
-        loop {
-            unsafe {
-                let mut msg: MSG = std::mem::zeroed();
-                while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
+        let cb_menu = on_command.clone();
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+            if event.id == open_id {
+                cb_menu(TrayCommand::Show);
+            } else if event.id == quit_id {
+                cb_menu(TrayCommand::Quit);
+                unsafe {
+                    PostQuitMessage(0);
                 }
             }
+        })));
 
-            if let Ok(event) = MenuEvent::receiver().try_recv() {
-                if event.id == open_id {
-                    open_url(&url);
-                } else if event.id == quit_id {
-                    let _ = shutdown_tx.send(true);
-                    break;
-                }
+        let cb_tray = on_command;
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                cb_tray(TrayCommand::ToggleOrShow);
             }
+        }));
 
-            if let Ok(event) = TrayIconEvent::receiver().try_recv() {
-                if let TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                } = event
-                {
-                    open_url(&url);
-                }
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
             }
-
-            std::thread::sleep(std::time::Duration::from_millis(50));
         }
     });
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn spawn_tray(_url: String, _shutdown_tx: tokio::sync::watch::Sender<bool>) {}
-
-#[cfg(target_os = "windows")]
-fn open_url(url: &str) {
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start", "", url])
-        .spawn();
+pub fn spawn_tray<F>(_on_command: F)
+where
+    F: Fn(TrayCommand) + Send + Sync + 'static,
+{
 }
 
 #[cfg(target_os = "windows")]
-fn make_icon_rgba() -> Vec<u8> {
-    // Minimal crisp 32x32 Maidsync rounded blue icon with white sync bars.
+pub fn show_window(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+    };
+    unsafe {
+        let h = hwnd as HWND;
+        ShowWindow(h, SW_SHOW);
+        if IsIconic(h) != 0 {
+            ShowWindow(h, SW_RESTORE);
+        }
+        BringWindowToTop(h);
+        SetForegroundWindow(h);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn show_window(_hwnd: isize) {}
+
+#[cfg(target_os = "windows")]
+pub fn hide_window(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+    unsafe {
+        ShowWindow(hwnd as HWND, SW_HIDE);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn hide_window(_hwnd: isize) {}
+
+#[cfg(target_os = "windows")]
+pub fn close_window_for_quit(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PostMessageW, ShowWindow, SW_SHOWNA, WM_CLOSE,
+    };
+    unsafe {
+        let h = hwnd as HWND;
+        ShowWindow(h, SW_SHOWNA);
+        PostMessageW(h, WM_CLOSE, 0, 0);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn close_window_for_quit(_hwnd: isize) {}
+
+/// Crisp 32x32 Maidsync rounded blue icon with white sync bars.
+/// Shared by both the native window icon and the Windows system tray icon.
+pub fn make_icon_rgba() -> Vec<u8> {
     let mut rgba = vec![0u8; 32 * 32 * 4];
     for y in 0..32i32 {
         for x in 0..32i32 {
@@ -87,10 +155,10 @@ fn make_icon_rgba() -> Vec<u8> {
                 continue;
             }
             let idx = ((y * 32 + x) * 4) as usize;
-            let bar = (y >= 9 && y <= 12 && x >= 7 && x <= 24)
-                || (y >= 19 && y <= 22 && x >= 7 && x <= 24)
-                || (x >= 20 && x <= 24 && y >= 7 && y <= 14)
-                || (x >= 7 && x <= 11 && y >= 17 && y <= 24);
+            let bar = ((9..=12).contains(&y) && (7..=24).contains(&x))
+                || ((19..=22).contains(&y) && (7..=24).contains(&x))
+                || ((20..=24).contains(&x) && (7..=14).contains(&y))
+                || ((7..=11).contains(&x) && (17..=24).contains(&y));
             if bar {
                 rgba[idx] = 240;
                 rgba[idx + 1] = 248;
